@@ -249,16 +249,16 @@
     if (!o) return;
     setUnread(o.unread);
     const card = (title, ...kids) => h("section", { class: "sc-card sc-widget" }, h("h3", {}, title), kids);
-    info.replaceChildren(
+    info.replaceChildren(...[
       h("section", { class: "sc-card sc-mecard" }, av(S.me, 48), h("div", {}, h("b", {}, S.me.name), h("span", {}, `@${S.me.handle}`), roleChip(S.me)),
         h("div", { class: "sc-counts" }, h("span", {}, h("b", {}, S.me.followers ?? 0), " followers"), h("span", {}, h("b", {}, S.me.following ?? 0), " following"))),
       card("Upcoming", o.events.length ? o.events.map((e) => h("a", { class: "sc-ev", href: "#/calendar" }, h("span", { class: "sc-ev-d" }, h("b", {}, new Date(e.start).getDate()), new Date(e.start).toLocaleDateString(undefined, { month: "short" })),
         h("div", {}, h("b", {}, e.title), h("span", {}, `${dayOf(e.start)} · ${timeOf(e.start)}`)))) : h("p", { class: "sc-muted" }, "Nothing planned."),
         h("a", { class: "sc-more", href: "#/calendar" }, "Open calendar")),
-      S.me.role === "founder" && card("Your startups", o.startups.length ? o.startups.map((s) => h("a", { class: "sc-mini-st", href: `#/startup/${s.id}` }, h("b", {}, s.name), h("span", {}, STAGE_LABEL[s.stage] || s.stage)))
+      S.me.role !== "founder" ? null : card("Your startups", o.startups.length ? o.startups.map((s) => h("a", { class: "sc-mini-st", href: `#/startup/${s.id}` }, h("b", {}, s.name), h("span", {}, STAGE_LABEL[s.stage] || s.stage)))
         : h("p", { class: "sc-muted" }, "Show what you are building."), h("a", { class: "sc-more", href: "#/startups/new" }, o.startups.length ? "Add another" : "Add your startup")),
       o.suggest.length ? card("People to follow", o.suggest.map((u) => personRow(u, true))) : null,
-      h("p", { class: "sc-foot" }, `${o.people} ${o.people === 1 ? "person" : "people"} on this hub`));
+      h("p", { class: "sc-foot" }, `${o.people} ${o.people === 1 ? "person" : "people"} on this hub`)].filter(Boolean));
   }
   function setUnread(n) {
     S.unread = n;
