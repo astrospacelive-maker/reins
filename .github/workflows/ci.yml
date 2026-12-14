@@ -34,7 +34,8 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -n -A 14 "^not ok\|^    not ok\|^# Subtest\|error:\|expected:\|actual:" test-output.txt | grep -v "^--$" | head -80 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+          msg=$(grep -B 2 -A 30 "^not ok\|^    not ok\|^        not ok" test-output.txt | head -150 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Failing tests::${msg}"
       - name: Terminal backend loads
         run: node -e "require('node-pty'); console.log('node-pty ok on', process.platform)"
 
