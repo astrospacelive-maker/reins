@@ -932,3 +932,58 @@ test("handoff: one shared memory per project, so the next AI does not re-read ev
   }
   assert.ok(existsSync(join(proj, ".reins", "HANDOFF.md")));
 });
+
+test("settings: profile is validated and private, system info, speed test, clearing chats", async () => {
+  const fake = http.createServer(async (q, r) => {
+    if (q.url.startsWith("/__down")) {
+      const n = Number(new URL(q.url, "http://x").searchParams.get("bytes") || 0);
+      return r.writeHead(200).end(Buffer.alloc(n));
+    }
+    if (q.url === "/__up") {
+      for await (const _ of q);
+      return r.writeHead(200).end("ok");
+    }
+    r.writeHead(404).end();
+  });
+  await new Promise((ok) => fake.listen(0, "127.0.0.1", ok));
+  process.env.REINS_SPEED_URL = `http://127.0.0.1:${fake.address().port}`;
+  const port = await freePort();
+  await startHttp({ port, dir: mkdtempSync(join(tmpdir(), "reins-settings-")) });
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+  const call = async (path, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: body ? "POST" : "GET", headers: { Cookie: cookie, Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/profile`)).status, 401, "needs sign-in");
+    const bad = [{ handle: "no spaces!" }, { role: "king" }, { links: ["javascript:alert(1)"] }, { avatar: "data:image/svg+xml;base64,PHN2Zz4=" }, { color: "red" }, { name: "x".repeat(61) }];
+    for (const b of bad) assert.equal((await call("/api/profile", b)).status, 400, JSON.stringify(b));
+    const ok = await call("/api/profile", { name: "Ada Lovelace", handle: "@Ada", role: "developer", devType: "backend", headline: "Engines", skills: "TS, Rust", links: ["https://github.com/ada"], timezone: "Asia/Tashkent", avatar: "data:image/png;base64,iVBORw0KGgo=" });
+    assert.equal(ok.status, 200);
+    assert.deepEqual([ok.body.handle, ok.body.devType, ok.body.skills], ["ada", "backend", ["TS", "Rust"]]);
+    const changed = await call("/api/profile", { role: "investor" });
+    assert.equal(changed.body.devType, "", "developer type only for developers");
+    assert.equal(changed.body.name, "Ada Lovelace", "other fields stay");
+    if (process.platform !== "win32") assert.equal((await import("node:fs")).statSync(join(HOME, "profile.json")).mode & 0o777, 0o600);
+
+    const sys = (await call("/api/system")).body;
+    assert.ok(["Windows", "macOS", "Linux"].includes(sys.osName));
+    assert.equal(sys.node, process.versions.node);
+
+    const sp = (await call("/api/netspeed?force=1")).body;
+    assert.equal(sp.online, true);
+    assert.ok(sp.down > 0 && sp.up > 0 && sp.ms >= 0, JSON.stringify(sp));
+    const again = (await call("/api/netspeed")).body;
+    assert.equal(again.at, sp.at, "a recent result is reused, not measured again");
+
+    const { mkdirSync: md, writeFileSync: wf } = await import("node:fs");
+    md(join(HOME, "chats"), { recursive: true });
+    wf(join(HOME, "chats", "abcdef12-0000-0000-0000-000000000000.json"), "{}");
+    assert.ok((await call("/api/chats/clear", {})).body.deleted >= 1);
+  } finally {
+    fake.close();
+    process.env.REINS_SPEED_URL = "http://127.0.0.1:9"; // closed port: offline
+  }
+  const { speed } = await import("../dist/netspeed.js");
+  void speed;
+});

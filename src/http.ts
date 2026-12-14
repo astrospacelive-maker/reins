@@ -11,7 +11,10 @@ import { createMcpServer, VERSION } from "./mcp.js";
 import { scanFiles, summary as scanSummary } from "./scanner.js";
 import { setMapRoot } from "./codemap.js";
 import { listProviders, moveProvider, removeProvider, resetCooldowns, saveProvider, setAutoFallback, setSearchKey, sortByStrength, listModels, testProvider } from "./router.js";
-import { attachChat, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
+import { attachChat, clearChats, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
+import { getProfile, saveProfile } from "./profile.js";
+import { speed } from "./netspeed.js";
+import { platform, arch, release } from "node:os";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
   securityHeaders, sessionCookie, sessionOf, twoFactorEnabled, verifyLogin,
@@ -270,6 +273,22 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       const port = Number(req.headers.host?.split(":")[1] ?? opts.port);
       return send(res, 200, connectConfigs(port, apiToken()));
     }
+    if (p === "/api/profile" && m === "GET") return send(res, 200, getProfile());
+    if (p === "/api/profile" && m === "POST") {
+      try {
+        return send(res, 200, saveProfile((await readJson(req, 1_000_000)) as Record<string, unknown>));
+      } catch (e) {
+        return send(res, 400, { error: (e as Error).message });
+      }
+    }
+    if (p === "/api/netspeed" && m === "GET") return send(res, 200, await speed({ force: q("force") === "1", full: q("full") === "1" }));
+    if (p === "/api/system" && m === "GET") {
+      return send(res, 200, {
+        version: VERSION, os: platform(), osName: { win32: "Windows", darwin: "macOS", linux: "Linux" }[platform() as string] ?? platform(), osRelease: release(), arch: arch(),
+        node: process.versions.node, workspace: ws.root, dataFolder: HOME, engine: !!opts.engine?.(), terminals: terminalsAvailable(), clis: cliStatus(),
+      });
+    }
+    if (p === "/api/chats/clear" && m === "POST") return send(res, 200, { deleted: clearChats() });
     if (p === "/api/chats" && m === "GET") return send(res, 200, listChats(q("all") ? undefined : ws.root));
     const cm = p.match(/^\/api\/chats\/([\w-]{8,64})(\/delete)?$/);
     if (cm && m === "GET" && !cm[2]) {

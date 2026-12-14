@@ -54,6 +54,9 @@ A full workspace in the browser, served from your own computer:
 - **Composer**: write to the AI in your own words, press `Ctrl/Cmd Enter` to refine, `Ctrl/Cmd Shift Enter` to send the brief to the terminal.
 - **Explorer, search, quick open (`Ctrl/Cmd P`), command palette (`Ctrl/Cmd Shift P`)**, tabs, save (`Ctrl/Cmd S`).
 - **Supervisor, Skills, Savings and Connect** panels.
+- **Profile** in the top-right corner: photo, name, role, headline, skills and links, kept only on this computer.
+- **Settings** page with search: account, appearance, editor, terminal, AI and models, network, privacy, about.
+- **Internet speed** in the status bar (download, upload, delay), checked about once a minute; a fuller test is one click in Settings.
 - Calm, minimal design with light and dark themes that are easy on the eyes. Sign-in with an **authenticator app (2FA)**.
 
 With `reins serve` (no `--lite`), Reins also downloads the open-source VS Code engine (VSCodium), checks its checksum
@@ -65,6 +68,8 @@ status bar, a guided tour and the Reins Glass themes. Extensions install from Op
 | ![AI chat, dark](docs/screenshots/chat-dark.png) | ![AI chat, light](docs/screenshots/chat-light.png) |
 | **New file** | **Free models** |
 | ![New file dialog](docs/screenshots/new-file.png) | ![Free models settings](docs/screenshots/free-models.png) |
+| **Profile** | **Settings and internet speed** |
+| ![Profile](docs/screenshots/profile.png) | ![Settings](docs/screenshots/settings.png) |
 
 ![Prompt Studio, light](docs/screenshots/prompt-studio-light.png)
 

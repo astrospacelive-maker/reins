@@ -80,6 +80,13 @@ export function readChat(id: string): ChatRecord | null {
     return null;
   }
 }
+/** Deletes every saved chat; returns how many. */
+export function clearChats(): number {
+  if (!existsSync(CHATS_DIR())) return 0;
+  let n = 0;
+  for (const f of readdirSync(CHATS_DIR())) if (/^[\w-]{8,64}\.json$/.test(f)) (rmSync(join(CHATS_DIR(), f), { force: true }), n++);
+  return n;
+}
 export function deleteChat(id: string): boolean {
   if (!okId(id) || !existsSync(join(CHATS_DIR(), `${id}.json`))) return false;
   rmSync(join(CHATS_DIR(), `${id}.json`));

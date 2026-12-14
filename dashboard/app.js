@@ -2677,10 +2677,10 @@ function openPreview(url) {
       frame.src = "about:blank";
       setTimeout(() => (frame.src = u.href), 30);
       const local = /^(localhost|127\.0\.0\.1)$/.test(u.hostname);
-      if (!local) {
-        note.innerHTML = `Many sites refuse to be shown inside other apps. If the page stays blank, use <b>Open in your browser</b>.`;
-        note.classList.remove("hidden");
-      }
+      note.innerHTML = local
+        ? `Nothing showing? Start your app first, or it may refuse to be shown inside another app: use <b>Open in your browser</b>.`
+        : `Many sites refuse to be shown inside other apps. If the page stays blank, use <b>Open in your browser</b>.`;
+      note.classList.remove("hidden");
     };
     tab.go = go;
     addr.addEventListener("keydown", (e) => e.key === "Enter" && go(addr.value));
