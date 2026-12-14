@@ -1,0 +1,135 @@
+{
+ "name": "Reins Glass Dark",
+ "type": "dark",
+ "colors": {
+  "editor.background": "#17181b",
+  "editor.foreground": "#d9d9de",
+  "editorLineNumber.foreground": "#4a4b52",
+  "editorLineNumber.activeForeground": "#8f97f2",
+  "editorCursor.foreground": "#8f97f2",
+  "editor.selectionBackground": "#8f97f233",
+  "editor.lineHighlightBackground": "#ffffff06",
+  "editor.lineHighlightBorder": "#00000000",
+  "editorWidget.background": "#1f2024",
+  "editorGroupHeader.tabsBackground": "#17181b",
+  "tab.activeBackground": "#1f2024",
+  "tab.inactiveBackground": "#17181b",
+  "tab.border": "#00000000",
+  "tab.activeBorderTop": "#8f97f2",
+  "sideBar.background": "#1b1c1f",
+  "sideBarSectionHeader.background": "#1b1c1f",
+  "activityBar.background": "#17181b",
+  "activityBar.foreground": "#d9d9de",
+  "activityBar.inactiveForeground": "#6b6c74",
+  "activityBarBadge.background": "#8f97f2",
+  "activityBarBadge.foreground": "#17181b",
+  "statusBar.background": "#17181b",
+  "statusBar.foreground": "#9a9ba3",
+  "statusBar.border": "#ffffff0d",
+  "titleBar.activeBackground": "#17181b",
+  "titleBar.activeForeground": "#c9c9d0",
+  "panel.background": "#1b1c1f",
+  "panel.border": "#ffffff0d",
+  "terminal.background": "#17181b",
+  "input.background": "#202126",
+  "input.border": "#ffffff14",
+  "focusBorder": "#8f97f299",
+  "button.background": "#8f97f2",
+  "button.foreground": "#17181b",
+  "button.hoverBackground": "#a3aaf5",
+  "badge.background": "#8f97f2",
+  "badge.foreground": "#17181b",
+  "list.activeSelectionBackground": "#8f97f22e",
+  "list.activeSelectionForeground": "#ececf1",
+  "list.hoverBackground": "#ffffff08",
+  "list.inactiveSelectionBackground": "#ffffff0d",
+  "widget.border": "#ffffff12",
+  "textLink.foreground": "#a3aaf5",
+  "errorForeground": "#e58a8a",
+  "editorError.foreground": "#e58a8a",
+  "editorWarning.foreground": "#d9b26b",
+  "testing.iconPassed": "#7cc49a",
+  "scrollbarSlider.background": "#ffffff14",
+  "scrollbarSlider.hoverBackground": "#ffffff22"
+ },
+ "tokenColors": [
+  {
+   "scope": [
+    "comment"
+   ],
+   "settings": {
+    "foreground": "#6b6c74",
+    "fontStyle": "italic"
+   }
+  },
+  {
+   "scope": [
+    "string"
+   ],
+   "settings": {
+    "foreground": "#9fcf9f"
+   }
+  },
+  {
+   "scope": [
+    "constant.numeric",
+    "constant.language"
+   ],
+   "settings": {
+    "foreground": "#e0b37c"
+   }
+  },
+  {
+   "scope": [
+    "keyword",
+    "storage"
+   ],
+   "settings": {
+    "foreground": "#b3a3f0"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.function",
+    "support.function"
+   ],
+   "settings": {
+    "foreground": "#8fb8f2"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.type",
+    "support.type",
+    "entity.name.class"
+   ],
+   "settings": {
+    "foreground": "#7fcfc4"
+   }
+  },
+  {
+   "scope": [
+    "variable.parameter"
+   ],
+   "settings": {
+    "foreground": "#e0c4a0"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.tag"
+   ],
+   "settings": {
+    "foreground": "#e59a9a"
+   }
+  },
+  {
+   "scope": [
+    "entity.other.attribute-name"
+   ],
+   "settings": {
+    "foreground": "#e0b37c"
+   }
+  }
+ ]
+}

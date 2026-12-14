@@ -1,0 +1,97 @@
+{
+ "name": "Reins Glass Light",
+ "type": "light",
+ "colors": {
+  "editor.background": "#fafafa",
+  "editor.foreground": "#2c2d33",
+  "editorLineNumber.foreground": "#b8b9c0",
+  "editorLineNumber.activeForeground": "#5a62d6",
+  "editorCursor.foreground": "#5a62d6",
+  "editor.selectionBackground": "#5a62d626",
+  "editor.lineHighlightBackground": "#0000000a",
+  "editor.lineHighlightBorder": "#00000000",
+  "sideBar.background": "#f3f3f5",
+  "activityBar.background": "#f3f3f5",
+  "activityBar.foreground": "#2c2d33",
+  "activityBar.inactiveForeground": "#8a8b93",
+  "statusBar.background": "#f3f3f5",
+  "statusBar.foreground": "#5c5d66",
+  "titleBar.activeBackground": "#f3f3f5",
+  "panel.background": "#f3f3f5",
+  "tab.activeBackground": "#fafafa",
+  "tab.inactiveBackground": "#f3f3f5",
+  "tab.activeBorderTop": "#5a62d6",
+  "focusBorder": "#5a62d680",
+  "button.background": "#5a62d6",
+  "button.foreground": "#ffffff",
+  "badge.background": "#5a62d6",
+  "badge.foreground": "#ffffff",
+  "list.activeSelectionBackground": "#5a62d61f",
+  "list.activeSelectionForeground": "#1d1e24",
+  "textLink.foreground": "#4a52c6"
+ },
+ "tokenColors": [
+  {
+   "scope": [
+    "comment"
+   ],
+   "settings": {
+    "foreground": "#8a8b93",
+    "fontStyle": "italic"
+   }
+  },
+  {
+   "scope": [
+    "string"
+   ],
+   "settings": {
+    "foreground": "#3f7f4f"
+   }
+  },
+  {
+   "scope": [
+    "constant.numeric",
+    "constant.language"
+   ],
+   "settings": {
+    "foreground": "#a5622a"
+   }
+  },
+  {
+   "scope": [
+    "keyword",
+    "storage"
+   ],
+   "settings": {
+    "foreground": "#6a4fc4"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.function",
+    "support.function"
+   ],
+   "settings": {
+    "foreground": "#2f68b8"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.type",
+    "support.type",
+    "entity.name.class"
+   ],
+   "settings": {
+    "foreground": "#1f7f75"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.tag"
+   ],
+   "settings": {
+    "foreground": "#b84a4a"
+   }
+  }
+ ]
+}

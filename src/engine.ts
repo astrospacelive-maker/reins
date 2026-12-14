@@ -3,7 +3,7 @@
 // The browser never talks to it directly: Reins proxies it behind 2FA and adds the token itself.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -122,6 +122,10 @@ export function brandEngine(dir: string): void {
     }
   }
 
+  // The Reins extension ships as a built-in: assistant panel, supervisor, skills, themes, guide.
+  const ext = join(PKG_ROOT, "studio", "extension");
+  if (existsSync(join(ext, "package.json"))) cpSync(ext, join(dir, "extensions", "reins-studio"), { recursive: true, force: true });
+
   const wbDir = join(dir, "out", "vs", "code", "browser", "workbench");
   const html = join(wbDir, "workbench.html");
   const glass = join(PKG_ROOT, "studio", "reins-glass.css");
@@ -153,7 +157,7 @@ export interface Engine {
 }
 
 /** Starts the engine on a private loopback port with a random connection token. */
-export async function startEngine(workspace: string, log: (s: string) => void = () => {}): Promise<Engine> {
+export async function startEngine(workspace: string, log: (s: string) => void = () => {}, reinsUrl = "http://127.0.0.1:7777"): Promise<Engine> {
   const dir = await installEngine(log);
   brandEngine(dir); // picks up a newer glass stylesheet after a Reins update
   const port = await freePort();
@@ -176,7 +180,7 @@ export async function startEngine(workspace: string, log: (s: string) => void = 
     "--accept-server-license-terms",
     "--disable-telemetry",
   ];
-  const child = spawn(node, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, VSCODE_CLI: "", ELECTRON_RUN_AS_NODE: "" } });
+  const child = spawn(node, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, VSCODE_CLI: "", ELECTRON_RUN_AS_NODE: "", REINS_URL: reinsUrl, REINS_HOME: HOME } });
   let tail = ""; // the engine's last words, shown if it fails to start
   const keep = (d: Buffer) => {
     tail = (tail + d.toString()).slice(-1500);

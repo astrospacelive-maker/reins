@@ -397,7 +397,8 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
     '<meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">');
   eng.brandEngine(fakeDir);
   eng.brandEngine(fakeDir); // idempotent
-  const { readFileSync } = await import("node:fs");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const { scanFiles } = await import("../dist/scanner.js");
   const prod = JSON.parse(readFileSync(join(fakeDir, "product.json"), "utf8"));
   assert.equal(prod.nameShort, "Reins Studio");
   assert.equal(prod.enableTelemetry, false);
@@ -407,6 +408,16 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   const html = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"), "utf8");
   assert.equal(html.match(/reins-glass\.css/g).length, 1);
   assert.ok(readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-glass.css"), "utf8").includes("backdrop-filter"));
+  // the Reins extension is installed as a built-in, and every file its manifest names exists
+  const extDir = join(fakeDir, "extensions", "reins-studio");
+  const man = JSON.parse(readFileSync(join(extDir, "package.json"), "utf8"));
+  const named = [man.main, ...man.contributes.viewsContainers.activitybar.map((v) => v.icon), ...man.contributes.themes.map((t) => t.path), ...man.contributes.walkthroughs[0].steps.map((s) => s.media.markdown), "media/panel.js", "media/panel.css"];
+  for (const f of named) assert.ok(existsSync(join(extDir, f)), `extension file ${f}`);
+  for (const t of man.contributes.themes) JSON.parse(readFileSync(join(extDir, t.path), "utf8"));
+  const panelJs = readFileSync(join(extDir, "media", "panel.js"), "utf8");
+  new Function(panelJs); // parses
+  assert.ok(!/fetch\(|XMLHttpRequest|WebSocket/.test(panelJs), "the panel has no network access of its own");
+  assert.equal(scanFiles(named.map((f) => ({ path: f, text: readFileSync(join(extDir, f), "utf8") }))).verdict === "block", false);
   assert.match(eng.enginePlatform(), /^(win32|darwin|linux)-(x64|arm64)$/);
   fake.close();
 });

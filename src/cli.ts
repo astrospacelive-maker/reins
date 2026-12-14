@@ -71,7 +71,7 @@ async function main(): Promise<void> {
       if (!process.argv.includes("--lite")) {
         const { startEngine } = await import("./engine.js");
         try {
-          engine = await startEngine(dir, (s) => console.log(s));
+          engine = await startEngine(dir, (s) => console.log(s), url);
           console.log(`Reins Studio (VS Code engine): ${url}/code/`);
         } catch (e) {
           console.error(`Reins Studio engine could not start: ${(e as Error).message}\nThe light studio is still available at ${url}/lite`);

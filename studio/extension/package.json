@@ -1,0 +1,113 @@
+{
+  "name": "reins-studio",
+  "displayName": "Reins",
+  "description": "Clear briefs, the right skills and a supervisor that keeps AI on task. Built into Reins Studio.",
+  "version": "0.1.0",
+  "publisher": "reins",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["AI", "Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "reins", "title": "Reins", "icon": "media/reins.svg" }]
+    },
+    "views": {
+      "reins": [
+        { "type": "webview", "id": "reins.ai", "name": "Assistant" },
+        { "id": "reins.supervisor", "name": "Supervisor" },
+        { "id": "reins.skills", "name": "Skills" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "reins.supervisor",
+        "contents": "No supervised task yet. A task gives the AI a goal, a scope and rules; Reins redirects it when it drifts and locks it after three strikes.\n[Start a supervised task](command:reins.startTask)"
+      }
+    ],
+    "commands": [
+      { "command": "reins.newSession", "title": "New AI session", "category": "Reins", "icon": "$(add)" },
+      { "command": "reins.refineSelection", "title": "Refine selected text into a brief", "category": "Reins" },
+      { "command": "reins.sendSelection", "title": "Send selection to the AI", "category": "Reins" },
+      { "command": "reins.startTask", "title": "Start a supervised task", "category": "Reins", "icon": "$(shield)" },
+      { "command": "reins.taskLock", "title": "Lock the AI", "category": "Reins", "icon": "$(lock)" },
+      { "command": "reins.taskUnlock", "title": "Unlock the AI", "category": "Reins", "icon": "$(unlock)" },
+      { "command": "reins.taskFinish", "title": "Mark task done", "category": "Reins", "icon": "$(check)" },
+      { "command": "reins.openSkill", "title": "Open skill", "category": "Reins" },
+      { "command": "reins.showSavings", "title": "What did I save?", "category": "Reins" },
+      { "command": "reins.openPreview", "title": "Preview a web page or local app", "category": "Reins", "icon": "$(globe)" },
+      { "command": "reins.tour", "title": "Show the guide", "category": "Reins", "icon": "$(question)" },
+      { "command": "reins.refresh", "title": "Refresh", "category": "Reins", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "reins.newSession", "when": "view == reins.ai", "group": "navigation@1" },
+        { "command": "reins.tour", "when": "view == reins.ai", "group": "navigation@2" },
+        { "command": "reins.startTask", "when": "view == reins.supervisor", "group": "navigation@1" },
+        { "command": "reins.refresh", "when": "view == reins.supervisor || view == reins.skills", "group": "navigation@2" }
+      ],
+      "view/item/context": [
+        { "command": "reins.taskLock", "when": "view == reins.supervisor && viewItem == task-active", "group": "inline" },
+        { "command": "reins.taskUnlock", "when": "view == reins.supervisor && viewItem == task-locked", "group": "inline" },
+        { "command": "reins.taskFinish", "when": "view == reins.supervisor && viewItem =~ /task-(active|locked)/", "group": "inline" }
+      ],
+      "editor/context": [
+        { "command": "reins.sendSelection", "when": "editorHasSelection", "group": "reins@1" },
+        { "command": "reins.refineSelection", "when": "editorHasSelection", "group": "reins@2" }
+      ],
+      "commandPalette": [
+        { "command": "reins.taskLock", "when": "false" },
+        { "command": "reins.taskUnlock", "when": "false" },
+        { "command": "reins.taskFinish", "when": "false" },
+        { "command": "reins.openSkill", "when": "false" }
+      ]
+    },
+    "keybindings": [
+      { "command": "reins.sendSelection", "key": "ctrl+alt+l", "mac": "cmd+alt+l", "when": "editorHasSelection" },
+      { "command": "workbench.view.extension.reins", "key": "ctrl+alt+r", "mac": "cmd+alt+r" }
+    ],
+    "themes": [
+      { "label": "Reins Glass Dark", "uiTheme": "vs-dark", "path": "./themes/reins-glass-dark.json" },
+      { "label": "Reins Glass Light", "uiTheme": "vs", "path": "./themes/reins-glass-light.json" }
+    ],
+    "configuration": {
+      "title": "Reins",
+      "properties": {
+        "reins.autoRefine": { "type": "boolean", "default": true, "description": "Refine longer messages into a brief before they reach the AI." },
+        "reins.defaultAssistant": { "type": "string", "enum": ["claude", "codex", "gemini", "aider"], "default": "claude", "description": "Assistant started when you send a message with no session open." }
+      }
+    },
+    "configurationDefaults": {
+      "window.menuBarVisibility": "classic",
+      "workbench.colorTheme": "Reins Glass Dark",
+      "workbench.preferredDarkColorTheme": "Reins Glass Dark",
+      "workbench.preferredLightColorTheme": "Reins Glass Light",
+      "workbench.startupEditor": "welcomePage",
+      "editor.fontLigatures": true,
+      "editor.smoothScrolling": true,
+      "editor.cursorSmoothCaretAnimation": "on",
+      "editor.bracketPairColorization.enabled": true,
+      "editor.guides.bracketPairs": "active",
+      "workbench.list.smoothScrolling": true,
+      "terminal.integrated.smoothScrolling": true,
+      "files.autoSave": "afterDelay"
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Reins",
+        "description": "Two minutes: what everything is, where it is, and why it helps you work with AI.",
+        "steps": [
+          { "id": "layout", "title": "Find your way around", "description": "Left: files, search, Git, run and debug, extensions and Reins. Middle: your editor. Bottom: terminal and problems. Every menu works like in VS Code.\n[Open the Explorer](command:workbench.view.explorer)", "media": { "markdown": "walkthrough/layout.md" } },
+          { "id": "assistant", "title": "Talk to an AI assistant", "description": "Open the Reins panel and pick Claude Code, Codex, Gemini or Aider. It runs in a real terminal next to your code.\n[Open the assistant](command:workbench.view.extension.reins)", "media": { "markdown": "walkthrough/assistant.md" } },
+          { "id": "refine", "title": "Write in your own words", "description": "Reins turns what you write into a clear brief: goal, must, must not, output. The AI misunderstands less and wastes fewer tokens.\n[Try it on selected text](command:reins.refineSelection)", "media": { "markdown": "walkthrough/refine.md" } },
+          { "id": "supervise", "title": "Keep the AI on task", "description": "Start a supervised task with a goal and the folders it may touch. Reins redirects the AI when it drifts and locks it after three strikes.\n[Start a supervised task](command:reins.startTask)", "media": { "markdown": "walkthrough/supervise.md" } },
+          { "id": "skills", "title": "Use skill libraries", "description": "Checklists for code, security, video, design, writing and more. The AI follows them so results come out right the first time.\n[Show skills](command:reins.skills.focus)", "media": { "markdown": "walkthrough/skills.md" } },
+          { "id": "extensions", "title": "Add extensions", "description": "Install from Open VSX, including the Claude Code extension, themes and language support.\n[Open Extensions](command:workbench.view.extensions)", "media": { "markdown": "walkthrough/extensions.md" } },
+          { "id": "savings", "title": "See what you saved", "description": "The status bar shows tokens and money saved. Measured numbers and estimates are kept apart.\n[What did I save?](command:reins.showSavings)", "media": { "markdown": "walkthrough/savings.md" } }
+        ]
+      }
+    ]
+  }
+}
