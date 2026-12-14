@@ -120,6 +120,10 @@ npm run build
 npm link            # makes the `reins` command available everywhere
 ```
 
+**Windows PowerShell:** if it says *"running scripts is disabled on this system"*, use `npm.cmd` and `reins.cmd`
+(for example `npm.cmd run build`, `reins.cmd serve`), or allow local scripts once for your user:
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Command Prompt (cmd) needs neither.
+
 Start the studio in any project folder:
 
 ```bash
@@ -339,7 +343,7 @@ Credits for the projects whose ideas Reins learned from, and the software it use
 - **Bepul modellar**: oddiy ishlar (qisqartirish, qayta yozish, commit xabari) Groq, Gemini, OpenRouter yoki Ollama kabi bepul modellarga yuboriladi.
 - **Xavfsizlik**: faqat shu kompyuterda ishlaydi, kirish authenticator ilovasidagi 2FA kodi bilan, fayllarga kirish loyiha papkasi bilan cheklangan.
 
-O'rnatish: Node.js 22.5+ kerak. Keyin `git clone`, `npm install`, `npm run build`, `npm link` va loyiha papkasida `reins serve`. Birinchi ishga tushirishda QR-kodni telefoningizdagi authenticator ilovasi bilan skanerlang. macOS, Windows va Linux'da ishlaydi.
+O'rnatish: Node.js 22.5+ kerak. Keyin `git clone`, `npm install`, `npm run build`, `npm link` va loyiha papkasida `reins serve`. Windows PowerShell "running scripts is disabled" desa: `npm.cmd` va `reins.cmd` ishlating yoki bir marta `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` buyrug'ini bering. Birinchi ishga tushirishda QR-kodni telefoningizdagi authenticator ilovasi bilan skanerlang. macOS, Windows va Linux'da ishlaydi.
 
 ## License
 
