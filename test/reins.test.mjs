@@ -481,9 +481,38 @@ test("chat: Claude Code events stream to the chat; tools pass the supervisor, th
   assert.equal(kept.model, "sonnet", "invalid model ignored");
   assert.equal(kept.effort, "high", "invalid effort ignored");
 
+  // History: the conversation is saved under Claude's session id and can be read and continued.
+  await new Promise((r) => setTimeout(r, 300));
+  const hist = await (await fetch(`${origin}/api/chats`, { headers: { Cookie: cookie } })).json();
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].title, "run the tests");
+  assert.equal(hist[0].model, "sonnet");
+  const rec = await (await fetch(`${origin}/api/chats/${hist[0].id}`, { headers: { Cookie: cookie } })).json();
+  assert.ok(rec.items.some((x) => x.t === "user" && x.text === "delete everything"));
+  assert.ok(rec.items.some((x) => x.t === "supervisor"));
+  assert.ok(!JSON.stringify(rec).includes("iVBORw0KGgo"), "screenshots are not stored in history");
+  assert.equal((await fetch(`${origin}/api/chats`)).status, 401, "history needs a session");
+  assert.equal((await fetch(`${origin}/api/chats/..%2F..%2Fsecrets`, { headers: { Cookie: cookie } })).status, 404);
+
   // A sign-in problem becomes a clear "sign in" event.
   c.send(JSON.stringify({ t: "send", text: "login please" }));
   await until((m) => m.t === "auth");
   c.close();
+  // Reopening continues the same Claude session and keeps the history growing.
+  const c2 = new WebSocket(`ws://127.0.0.1:${port}/ws/chat?resume=${hist[0].id}`, { headers: { Origin: origin, Cookie: cookie } });
+  const m2 = [];
+  c2.on("message", (d) => m2.push(JSON.parse(String(d))));
+  await new Promise((r) => c2.on("open", r));
+  c2.send(JSON.stringify({ t: "send", text: "give me a summary" }));
+  while (!m2.some((m) => m.t === "ev" && m.ev.type === "result")) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(m2.find((m) => m.t === "ev" && m.ev.type === "system").ev.session_id, hist[0].id);
+  c2.close();
+  await new Promise((r) => setTimeout(r, 300));
+  const rec2 = await (await fetch(`${origin}/api/chats/${hist[0].id}`, { headers: { Cookie: cookie } })).json();
+  assert.equal(rec2.title, "run the tests", "title kept");
+  assert.ok(rec2.items.some((x) => x.t === "user" && x.text === "give me a summary"));
+  assert.ok(rec2.items.some((x) => x.t === "user" && x.text === "run the tests"), "old messages kept");
+  const del = await fetch(`${origin}/api/chats/${hist[0].id}/delete`, { method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(del.status, 200);
   delete process.env.REINS_CLAUDE_BIN;
 });

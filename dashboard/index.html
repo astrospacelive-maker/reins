@@ -25,6 +25,11 @@
       </button>
       <div class="title-actions">
         <button class="pill" id="savedPill" type="button" title="Tokens saved"></button>
+        <div class="layout-toggles" role="group" aria-label="Layout">
+          <button class="icon-btn" id="tglSide" type="button" title="Toggle Primary Side Bar (Ctrl B)" aria-label="Toggle side bar" data-icon="layoutSide"></button>
+          <button class="icon-btn" id="tglPanel" type="button" title="Toggle Terminal Panel (Ctrl J)" aria-label="Toggle terminal panel" data-icon="layoutPanel"></button>
+          <button class="icon-btn" id="tglAi" type="button" title="Toggle AI Panel (Ctrl Alt I)" aria-label="Toggle AI panel" data-icon="layoutRight"></button>
+        </div>
         <button class="icon-btn" id="aiToggle" type="button" title="AI panel (Ctrl Alt I)" data-icon="spark"></button>
         <button class="icon-btn" id="helpBtn" type="button" title="Guide" data-icon="help"></button>
         <button class="icon-btn" id="themeBtn" type="button" title="Theme" data-icon="moon"></button>
@@ -58,7 +63,7 @@
           <div class="grow"></div>
           <button class="chip" data-new="" type="button"><span data-icon="plus"></span>New terminal</button>
           <div class="sep"></div>
-          <button class="icon-btn sm" id="panelToggle" type="button" title="Toggle panel (Ctrl `)" data-icon="chevdown"></button>
+          <button class="icon-btn sm" id="panelToggle" type="button" title="Hide panel (Ctrl J)" aria-label="Hide panel" data-icon="x"></button>
         </div>
         <div class="terms" id="terms"><div class="empty muted" id="termEmpty">Open a terminal with New terminal, or talk to an AI in the panel on the right.</div></div>
       </section>
@@ -69,6 +74,7 @@
       <div class="dock-head">
         <div class="dock-tabs" id="dockTabs"></div>
         <div class="grow"></div>
+        <button class="icon-btn sm" id="dockHistory" type="button" title="Chat history" aria-label="Chat history" data-icon="clock"></button>
         <button class="icon-btn sm" id="dockMap" type="button" title="All sessions" data-icon="grid"></button>
         <button class="icon-btn sm" id="dockNew" type="button" title="New AI session" data-icon="plus"></button>
         <button class="icon-btn sm" id="dockClose" type="button" title="Close AI panel" data-icon="x"></button>

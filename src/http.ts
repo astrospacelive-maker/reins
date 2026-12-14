@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
-import { attachChat, IMAGE_TYPES } from "./chat.js";
+import { attachChat, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
   securityHeaders, sessionCookie, sessionOf, twoFactorEnabled, verifyLogin,
@@ -242,6 +242,13 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       const port = Number(req.headers.host?.split(":")[1] ?? opts.port);
       return send(res, 200, connectConfigs(port, apiToken()));
     }
+    if (p === "/api/chats" && m === "GET") return send(res, 200, listChats(q("all") ? undefined : ws.root));
+    const cm = p.match(/^\/api\/chats\/([\w-]{8,64})(\/delete)?$/);
+    if (cm && m === "GET" && !cm[2]) {
+      const r = readChat(cm[1]);
+      return r ? send(res, 200, r) : send(res, 404, { error: "No such chat" });
+    }
+    if (cm && m === "POST" && cm[2]) return deleteChat(cm[1]) ? send(res, 200, { ok: true }) : send(res, 404, { error: "No such chat" });
     if (p === "/api/upload" && m === "POST") {
       // A pasted screenshot for a terminal AI: saved privately, the AI gets its path.
       const b = (await readJson(req, 8_000_000)) as { media?: string; data?: string };

@@ -84,6 +84,9 @@ const ICONS = {
   at: '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8"/>',
   blocks: '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/><path d="m15.5 3.5 4 4-4 4-4-4z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/>',
+  layoutSide: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+  layoutPanel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18"/>',
+  layoutRight: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',
   eraser: '<path d="m7 21-4-4 11-11 7 7-8 8z"/><path d="M11 21h9M9 11l6 6"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -170,7 +173,8 @@ const SIDE = {};
 
 // ----- explorer
 SIDE.explorer = () => {
-  sideAction("plus", "New file", () => newEntry(false));
+  sideAction("plus", "New file (type the name here)", () => newEntry(false));
+  sideAction("file", "New file: choose folder and type", () => newFileDialog());
   sideAction("newfolder", "New folder", () => newEntry(true));
   sideAction("refresh", "Refresh", () => renderTree());
   renderTree();
@@ -201,6 +205,7 @@ async function renderDir(path, container, depth) {
       row.append(h("span", { class: "name" }, it.name));
       const kids = h("div", { class: open ? "" : "hidden" });
       row.addEventListener("click", async () => {
+        S.treeDir = it.path;
         const nowOpen = !S.expanded.has(it.path);
         nowOpen ? S.expanded.add(it.path) : S.expanded.delete(it.path);
         localStorage.setItem("reins.expanded", JSON.stringify([...S.expanded]));
@@ -212,9 +217,9 @@ async function renderDir(path, container, depth) {
       container.append(row, kids);
       if (open) await renderDir(it.path, kids, depth + 1);
     } else {
-      row.innerHTML = `<span style="width:14px"></span>` + icon("file", "file");
-      row.append(h("span", { class: "name" }, it.name));
-      row.addEventListener("click", () => openFile(it.path));
+      row.innerHTML = `<span style="width:14px"></span>`;
+      row.append(fileBadge(it.name), h("span", { class: "name" }, it.name));
+      row.addEventListener("click", () => ((S.treeDir = parentOf(it.path)), openFile(it.path)));
       row.addEventListener("contextmenu", (e) => entryMenu(e, it));
       container.append(row);
     }
@@ -222,34 +227,266 @@ async function renderDir(path, container, depth) {
   if (!items.length && depth === 0) container.append(h("div", { class: "empty" }, "This folder is empty."));
 }
 
+// ----- files: type badges, "New File" window, inline new/rename in the tree (as in VS Code)
+// Each type has a short drawn badge in its own colour, so files are told apart at a glance.
+const FILE_TYPES = [
+  { ext: "ts", name: "TypeScript", badge: "TS", color: "#3b82c4" },
+  { ext: "tsx", name: "React (TSX)", badge: "TSX", color: "#3b9fc4" },
+  { ext: "js", name: "JavaScript", badge: "JS", color: "#c9a227" },
+  { ext: "jsx", name: "React (JSX)", badge: "JSX", color: "#c9a227" },
+  { ext: "mjs", name: "JavaScript module", badge: "JS", color: "#c9a227", hidden: true },
+  { ext: "cjs", name: "CommonJS", badge: "JS", color: "#c9a227", hidden: true },
+  { ext: "py", name: "Python", badge: "PY", color: "#4a7fb5" },
+  { ext: "html", name: "HTML", badge: "<>", color: "#d0643b", template: '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Untitled</title>\n</head>\n<body>\n\n</body>\n</html>\n' },
+  { ext: "css", name: "CSS", badge: "#", color: "#6b62d6" },
+  { ext: "scss", name: "SCSS", badge: "S", color: "#c0588b" },
+  { ext: "json", name: "JSON", badge: "{}", color: "#b5952b", template: "{\n  \n}\n" },
+  { ext: "md", name: "Markdown", badge: "M", color: "#5c8fd6" },
+  { ext: "txt", name: "Plain text", badge: "T", color: "#8a8f98" },
+  { ext: "yaml", name: "YAML", badge: "Y", color: "#b0566a" },
+  { ext: "yml", name: "YAML", badge: "Y", color: "#b0566a", hidden: true },
+  { ext: "toml", name: "TOML", badge: "T", color: "#9c6b45", hidden: true },
+  { ext: "xml", name: "XML", badge: "<>", color: "#d08a3b" },
+  { ext: "svg", name: "SVG image", badge: "SVG", color: "#d39b2a" },
+  { ext: "sh", name: "Shell script", badge: "$", color: "#5aa16a", template: "#!/usr/bin/env bash\nset -euo pipefail\n\n" },
+  { ext: "ps1", name: "PowerShell", badge: "PS", color: "#3a78b8" },
+  { ext: "bat", name: "Batch", badge: "BAT", color: "#7d8590", hidden: true },
+  { ext: "sql", name: "SQL", badge: "SQL", color: "#c27c2c" },
+  { ext: "java", name: "Java", badge: "J", color: "#c4573a" },
+  { ext: "kt", name: "Kotlin", badge: "K", color: "#8a5fd6" },
+  { ext: "swift", name: "Swift", badge: "SW", color: "#e0703c" },
+  { ext: "cs", name: "C#", badge: "C#", color: "#7a4fc4" },
+  { ext: "c", name: "C", badge: "C", color: "#5b7fb0" },
+  { ext: "cpp", name: "C++", badge: "C++", color: "#4f7bc0" },
+  { ext: "h", name: "C header", badge: "H", color: "#7d8590", hidden: true },
+  { ext: "go", name: "Go", badge: "GO", color: "#3aa6c4" },
+  { ext: "rs", name: "Rust", badge: "RS", color: "#c0744a" },
+  { ext: "php", name: "PHP", badge: "PHP", color: "#7178b5" },
+  { ext: "rb", name: "Ruby", badge: "RB", color: "#c0434a" },
+  { ext: "dart", name: "Dart", badge: "D", color: "#3aa0c4" },
+  { ext: "vue", name: "Vue", badge: "V", color: "#4aa87a" },
+  { ext: "svelte", name: "Svelte", badge: "S", color: "#d4552f" },
+  { ext: "env", name: "Environment (.env)", badge: "ENV", color: "#a3a33a", file: ".env" },
+  { ext: "dockerfile", name: "Dockerfile", badge: "DK", color: "#3a8fd0", file: "Dockerfile" },
+  { ext: "gitignore", name: ".gitignore", badge: "GIT", color: "#d0583a", file: ".gitignore" },
+  { ext: "ipynb", name: "Jupyter Notebook", badge: "NB", color: "#d0803a", template: '{\n "cells": [],\n "metadata": {},\n "nbformat": 4,\n "nbformat_minor": 5\n}\n' },
+  { ext: "csv", name: "CSV table", badge: "CSV", color: "#4f9a5a" },
+  { ext: "lock", name: "Lock file", badge: "LCK", color: "#7d8590", hidden: true },
+  { ext: "png", name: "Image", badge: "IMG", color: "#9b6bc4", hidden: true },
+  { ext: "jpg", name: "Image", badge: "IMG", color: "#9b6bc4", hidden: true },
+  { ext: "gif", name: "Image", badge: "IMG", color: "#9b6bc4", hidden: true },
+  { ext: "webp", name: "Image", badge: "IMG", color: "#9b6bc4", hidden: true },
+  { ext: "ico", name: "Icon", badge: "ICO", color: "#9b6bc4", hidden: true },
+  { ext: "pdf", name: "PDF", badge: "PDF", color: "#c4473a", hidden: true },
+];
+const SPECIAL_NAMES = { dockerfile: "dockerfile", ".env": "env", ".gitignore": "gitignore", ".gitattributes": "gitignore", license: "txt", makefile: "sh" };
+function typeOf(name) {
+  const low = name.toLowerCase();
+  const key = SPECIAL_NAMES[low] || (low.startsWith(".env") ? "env" : low.split(".").pop());
+  return FILE_TYPES.find((t) => t.ext === key);
+}
+function fileBadge(name) {
+  const t = typeOf(name);
+  if (!t) return h("span", { class: "fbadge none", html: icon("file") });
+  return h("span", { class: "fbadge", style: `--c:${t.color}`, "aria-hidden": "true" }, t.badge);
+}
+
+S.treeDir = ""; // folder the explorer's + buttons create in: the last folder clicked, or the clicked file's folder
+const parentOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+const validName = (n) => n && !/[<>:"|?*\x00-\x1f]/.test(n) && !n.split("/").some((seg) => seg === ".." || seg === "") && !/[. ]$/.test(n);
+
+async function createEntry(path, dir, content = "") {
+  try {
+    if (dir) await api("/api/fs/mkdir", { path });
+    else await api("/api/fs/write", { path, content });
+    S.files = null;
+    if (parentOf(path)) {
+      let acc = "";
+      for (const seg of parentOf(path).split("/")) S.expanded.add((acc = acc ? `${acc}/${seg}` : seg));
+      localStorage.setItem("reins.expanded", JSON.stringify([...S.expanded]));
+    }
+    if (S.view === "explorer") await renderTree();
+    if (!dir) openFile(path);
+    toast(`${dir ? "Folder" : "File"} created: ${path}`);
+    return true;
+  } catch (e) {
+    toast(e.message, true);
+    return false;
+  }
+}
+
+/** Explorer + buttons: a name box right inside the tree, at the chosen folder. */
+async function newEntry(dir, base = S.treeDir) {
+  if (S.view !== "explorer") showView("explorer");
+  await new Promise((r) => setTimeout(r, 0));
+  let host = $("#sideBody > div:nth-of-type(1)");
+  let depth = 0;
+  if (base) {
+    const row = document.querySelector(`.tree-row[data-path="${CSS.escape(base)}"]`);
+    if (row && !row.classList.contains("open")) row.click(), await new Promise((r) => setTimeout(r, 250));
+    const r2 = document.querySelector(`.tree-row[data-path="${CSS.escape(base)}"]`);
+    if (r2) (host = r2.nextElementSibling), (depth = base.split("/").length);
+  }
+  if (!host) host = $("#sideBody");
+  document.querySelector(".tree-new")?.remove();
+  const input = h("input", { class: "tree-input", spellcheck: "false", "aria-label": dir ? "New folder name" : "New file name", placeholder: dir ? "folder name" : "name.ext" });
+  const lead = h("span", { class: "lead" }, dir ? h("span", { class: "fbadge none", html: icon("folder") }) : fileBadge(""));
+  const hint = h("div", { class: "tree-hint hidden" });
+  const box = h("div", { class: "tree-new", style: `padding-left:${8 + depth * 14 + 14}px` }, lead, input);
+  host.prepend(box, hint);
+  input.focus();
+  input.addEventListener("input", () => {
+    if (!dir) lead.replaceChildren(fileBadge(input.value || ""));
+    const n = input.value.trim();
+    const bad = n && !validName(n);
+    hint.textContent = bad ? "A name cannot contain < > : \" | ? * or end with a dot or space" : n.includes("/") ? `Creates folders too: ${base ? base + "/" : ""}${n}` : "";
+    hint.classList.toggle("hidden", !hint.textContent);
+    hint.classList.toggle("bad", !!bad);
+  });
+  let done = false;
+  const finish = async (ok) => {
+    if (done) return;
+    done = true;
+    const n = input.value.trim();
+    box.remove();
+    hint.remove();
+    if (!ok || !n) return;
+    if (!validName(n)) return toast("That name is not allowed", true);
+    const path = base ? `${base}/${n}` : n;
+    await createEntry(path, dir, dir ? "" : typeOf(n)?.template || "");
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") (e.preventDefault(), finish(true));
+    else if (e.key === "Escape") (e.preventDefault(), finish(false));
+  });
+  input.addEventListener("blur", () => setTimeout(() => finish(!!input.value.trim()), 100));
+}
+
+/** File > New File…: pick the folder, the kind of file and the name, in one small window. */
+async function newFileDialog(baseDir = S.treeDir) {
+  closeSheet();
+  if (!S.files) S.files = await api("/api/fs/files").catch(() => []);
+  const dirs = new Set([""]);
+  for (const f of S.files) {
+    let acc = "";
+    for (const seg of parentOf(f).split("/").filter(Boolean)) dirs.add((acc = acc ? `${acc}/${seg}` : seg));
+  }
+  const fileSet = new Set(S.files);
+  let type = FILE_TYPES.find((t) => t.ext === (localStorage.getItem("reins.lastType") || "ts")) || FILE_TYPES[0];
+  const folder = h("select", { class: "input", "aria-label": "Folder" }, ...[...dirs].sort().map((d) => h("option", { value: d, selected: d === baseDir }, d ? `${d}/` : `${S.state?.workspace || "workspace"} (top folder)`)));
+  const name = h("input", { class: "input", spellcheck: "false", "aria-label": "File name", placeholder: "name" });
+  const ext = h("span", { class: "ext" });
+  const filter = h("input", { class: "input", type: "search", placeholder: "Filter types: python, react, json…", "aria-label": "Filter file types" });
+  const grid = h("div", { class: "type-grid", role: "listbox", "aria-label": "File type" });
+  const tpl = h("input", { type: "checkbox", checked: true });
+  const preview = h("div", { class: "path-preview" });
+  const create = h("button", { class: "btn primary", type: "button" }, iconEl("plus"), "Create");
+  const finalPath = () => {
+    const base = folder.value ? `${folder.value}/` : "";
+    if (type.file) return base + type.file;
+    let n = name.value.trim() || "untitled";
+    if (!n.toLowerCase().endsWith(`.${type.ext}`)) n += `.${type.ext}`;
+    return base + n;
+  };
+  const update = () => {
+    name.disabled = !!type.file;
+    name.placeholder = type.file ? type.file : "name";
+    ext.textContent = type.file ? "" : `.${type.ext}`;
+    const p = finalPath();
+    const nm = p.split("/").pop();
+    const bad = !type.file && name.value.trim() && !validName(name.value.trim());
+    const exists = fileSet.has(p);
+    preview.replaceChildren(fileBadge(nm), h("span", {}, p), exists ? h("span", { class: "warn" }, "already exists") : bad ? h("span", { class: "warn" }, "name not allowed") : "");
+    create.disabled = exists || bad;
+    tpl.parentElement.classList.toggle("hidden", !type.template);
+    grid.querySelectorAll(".type").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.ext === type.ext)));
+  };
+  const renderTypes = () => {
+    const q = filter.value.toLowerCase().trim();
+    grid.replaceChildren(...FILE_TYPES.filter((t) => !t.hidden && (!q || t.name.toLowerCase().includes(q) || t.ext.includes(q))).map((t) =>
+      h("button", { class: "type", type: "button", role: "option", "data-ext": t.ext, "aria-selected": String(t === type), onclick: () => ((type = t), localStorage.setItem("reins.lastType", t.ext), update(), (t.file ? create : name).focus()) },
+        fileBadge(t.file || `x.${t.ext}`), h("span", {}, t.name))));
+  };
+  filter.addEventListener("input", renderTypes);
+  folder.addEventListener("change", update);
+  name.addEventListener("input", update);
+  name.addEventListener("keydown", (e) => e.key === "Enter" && !create.disabled && create.click());
+  create.addEventListener("click", async () => {
+    if (!type.file && name.value.trim() && !validName(name.value.trim())) return;
+    if (await createEntry(finalPath(), false, tpl.checked ? type.template || "" : "")) closeSheet();
+  });
+  renderTypes();
+  document.body.append(
+    h("div", { class: "overlay", onclick: closeSheet }),
+    h("div", { class: "sheet newfile", role: "dialog", "aria-label": "New file" },
+      h("div", { class: "head" }, h("h2", {}, "New file"), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+      h("label", { class: "field" }, h("span", {}, "Folder"), folder),
+      h("div", { class: "field" }, h("span", {}, "Type"), filter, grid),
+      h("label", { class: "field" }, h("span", {}, "Name"), h("div", { class: "name-row" }, name, ext)),
+      h("label", { class: "tpl small muted" }, tpl, "Start with a ready template"),
+      preview,
+      h("div", { class: "btns", style: "justify-content:flex-end" }, h("button", { class: "btn", type: "button", onclick: closeSheet }, "Cancel"), create)),
+  );
+  update();
+  name.focus();
+}
+
+/** Rename in place, like VS Code: the name turns into a text box. */
+function renameInline(it) {
+  const row = document.querySelector(`.tree-row[data-path="${CSS.escape(it.path)}"]`);
+  if (!row) return;
+  const nameEl = row.querySelector(".name");
+  const input = h("input", { class: "tree-input", value: it.name, spellcheck: "false", "aria-label": `Rename ${it.name}` });
+  nameEl.replaceWith(input);
+  input.focus();
+  const dot = it.dir ? -1 : it.name.lastIndexOf(".");
+  input.setSelectionRange(0, dot > 0 ? dot : it.name.length);
+  let done = false;
+  const finish = async (ok) => {
+    if (done) return;
+    done = true;
+    const n = input.value.trim();
+    input.replaceWith(nameEl);
+    if (!ok || !n || n === it.name) return;
+    if (!validName(n) || n.includes("/")) return toast("That name is not allowed", true);
+    const to = parentOf(it.path) ? `${parentOf(it.path)}/${n}` : n;
+    await api("/api/fs/rename", { from: it.path, to }).then(() => {
+      const tab = S.tabs.find((t) => t.kind === "file" && t.path === it.path);
+      if (tab) closeTab(tab.id), openFile(to);
+      S.files = null;
+      renderTree();
+      toast("Renamed");
+    }).catch((x) => toast(x.message, true));
+  };
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") (e.preventDefault(), finish(true));
+    else if (e.key === "Escape") (e.preventDefault(), finish(false));
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
 function entryMenu(e, it) {
   e.preventDefault();
-  openPalette([
-    { label: `Rename ${it.name}`, run: async () => {
-      const to = prompt("New path", it.path);
-      if (!to || to === it.path) return;
-      await api("/api/fs/rename", { from: it.path, to }).then(() => (toast("Renamed"), renderTree(), (S.files = null))).catch((x) => toast(x.message, true));
-    } },
-    { label: `Delete ${it.name}`, run: async () => {
+  e.stopPropagation();
+  const dir = it.dir ? it.path : parentOf(it.path);
+  const at = { getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }), focus() {} };
+  dropdown(at, [
+    { label: "New File…", run: () => newEntry(false, dir) },
+    { label: "New Folder…", run: () => newEntry(true, dir) },
+    { label: "New File of Type…", run: () => newFileDialog(dir) },
+    "-",
+    ...(it.dir ? [] : [{ label: "Open", run: () => openFile(it.path) }, { label: "Attach to AI Chat", run: () => addCtx({ kind: "file", key: `f:${it.path}`, label: it.path, path: it.path }) }]),
+    { label: "Copy Path", run: () => navigator.clipboard.writeText(it.path).then(() => toast("Path copied")) },
+    "-",
+    { label: "Rename…", k: "F2", run: () => renameInline(it) },
+    { label: "Delete", k: "Del", run: async () => {
       if (!confirm(`Delete ${it.path}? This cannot be undone.`)) return;
       await api("/api/fs/delete", { path: it.path }).then(() => (toast("Deleted"), renderTree(), (S.files = null))).catch((x) => toast(x.message, true));
     } },
-    { label: "Copy path", run: () => navigator.clipboard.writeText(it.path).then(() => toast("Path copied")) },
   ]);
-}
-
-async function newEntry(dir) {
-  const p = prompt(dir ? "New folder path" : "New file path", "");
-  if (!p) return;
-  try {
-    if (dir) await api("/api/fs/mkdir", { path: p });
-    else await api("/api/fs/write", { path: p, content: "" });
-    S.files = null;
-    await renderTree();
-    if (!dir) openFile(p);
-  } catch (e) {
-    toast(e.message, true);
-  }
+  document.querySelector(".dropdown .dd-item")?.focus();
 }
 
 // ----- search
@@ -299,15 +536,34 @@ function row(title, val, sub) {
 SIDE.skills = async () => {
   sideAction("plus", "New skill", openSkillEditor);
   const list = await api("/api/skills").catch(() => []);
+  const input = h("input", { class: "input", type: "search", placeholder: "Search skills: video, security, iOS…", "aria-label": "Search skills" });
+  const title = h("div", { class: "group-title" });
   const g = h("div", { class: "group" });
-  for (const s of list) {
-    g.append(
-      h("div", { class: "row click", onclick: () => openSkill(s) },
-        h("div", { class: "grow" }, h("div", { class: "title" }, s.title), h("div", { class: "sub" }, s.summary)),
-        h("span", { class: `tag ${s.source === "user" ? "info" : ""}` }, s.id)),
-    );
-  }
-  $("#sideBody").append(h("div", { class: "group-title" }, `${list.length} skill libraries`), g);
+  const hay = (x) => [x.id, x.title, x.summary, ...(x.triggers || []), x.body || ""].join(" ").toLowerCase();
+  const mark = (text, words) => {
+    const el = h("span");
+    if (!words.length) return (el.textContent = text), el;
+    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+    for (const part of String(text).split(re)) el.append(re.test(part) ? h("mark", {}, part) : part), (re.lastIndex = 0);
+    return el;
+  };
+  const render = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    // every word must appear; matches in the name rank above matches in the text
+    const score = (x) => words.reduce((n, w) => n + ((x.title + " " + x.id).toLowerCase().includes(w) ? 3 : (x.summary || "").toLowerCase().includes(w) || (x.triggers || []).join(" ").toLowerCase().includes(w) ? 2 : 1), 0);
+    const hits = list.filter((x) => words.every((w) => hay(x).includes(w))).sort((a, b) => score(b) - score(a));
+    title.textContent = words.length ? `${hits.length} of ${list.length} skill libraries` : `${list.length} skill libraries`;
+    g.replaceChildren(...hits.map((x) =>
+      h("div", { class: "row click", tabindex: "0", onclick: () => openSkill(x), onkeydown: (e) => e.key === "Enter" && openSkill(x) },
+        h("div", { class: "grow" }, h("div", { class: "title" }, mark(x.title, words)), h("div", { class: "sub" }, mark(x.summary, words))),
+        h("span", { class: `tag ${x.source === "user" ? "info" : ""}` }, x.id))));
+    if (!hits.length) g.append(h("div", { class: "row" }, h("div", { class: "grow small muted" }, "No skill matches. Try another word, or make one with the + button.")));
+  };
+  input.addEventListener("input", render);
+  input.addEventListener("keydown", (e) => e.key === "Enter" && g.querySelector(".row.click")?.click());
+  render();
+  $("#sideBody").append(h("div", { style: "padding:4px 0 2px" }, input), title, g);
+  input.focus();
 };
 
 // ----- supervisor
@@ -944,7 +1200,7 @@ const CHAT_MODES = [
   ["plan", "Plan mode"],
 ];
 
-function createChat(container) {
+function createChat(container, opts = {}) {
   const id = ++termSeq;
   const log = h("div", { class: "chat-log", role: "log", "aria-live": "polite" });
   const el = h("div", { class: "chat" }, log);
@@ -953,7 +1209,7 @@ function createChat(container) {
   const model = localStorage.getItem("reins.chatModel") || "default";
   const effort = localStorage.getItem("reins.chatEffort") || "";
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const q = new URLSearchParams({ mode, model, effort });
+  const q = new URLSearchParams({ mode, model, effort, ...(opts.resume ? { resume: opts.resume } : {}) });
   const sock = new WebSocket(`${proto}://${location.host}/ws/chat?${q}`);
   const t = { id, cli: "claude", chat: true, title: "Claude", el, sock, alive: true, started: Date.now(), transcript: [], tools: new Map(), busy: false, mode, model, effort, modelName: "" };
   const queue = [];
@@ -1132,11 +1388,11 @@ function createChat(container) {
     if (term) toast("Type /login in this terminal, sign in in your browser, then come back to the chat tab.");
   }
 
-  sock.onmessage = (e) => {
-    const m = JSON.parse(e.data);
+  sock.onmessage = (e) => handle(JSON.parse(e.data));
+  function handle(m, replay = false) {
     if (m.t === "ready") return;
     if (m.t === "mode") return;
-    if (m.t === "approve") return approveCard(m);
+    if (m.t === "approve") return replay ? null : approveCard(m);
     if (m.t === "supervisor") return notice("bad", "Reins stopped this", m.reason);
     if (m.t === "auth") return setBusy(false), notice("warn", "Sign in to Claude first", "Claude Code needs your Claude account or an API key once on this computer.", h("button", { class: "btn primary", type: "button", onclick: signIn }, "Sign in"));
     if (m.t === "exit") {
@@ -1165,7 +1421,7 @@ function createChat(container) {
       if (ev.is_error && !/log ?in|api key/i.test(ev.result || "")) notice("bad", "Claude could not finish", String(ev.result || ev.subtype || "").slice(0, 400));
       if (!ev.is_error || ev.total_cost_usd) footer(ev);
     }
-  };
+  }
   sock.onopen = () => ((t.opened = true), queue.splice(0).forEach((x) => sock.send(x)));
   sock.onclose = () => {
     t.alive = false;
@@ -1193,16 +1449,30 @@ function createChat(container) {
     sock.close();
     el.remove();
   };
-  add(h("div", { class: "chat-hello" }, h("b", {}, "Chat with Claude"), h("div", { class: "small muted" }, "Write below. Claude reads and changes files in this workspace; Reins checks every action and asks you before anything is changed.")));
+  if (opts.record) {
+    // Draw the saved conversation, then carry on in it.
+    t.title = opts.record.title.length > 22 ? `${opts.record.title.slice(0, 22)}…` : opts.record.title;
+    for (const it of opts.record.items || []) {
+      if (it.t === "user") userCard(it.text + (it.images ? `\n[${it.images} screenshot${it.images > 1 ? "s" : ""}]` : ""));
+      else handle(it, true);
+    }
+    closeSteps();
+    log.querySelectorAll(".chat-approve").forEach((x) => x.remove());
+    add(h("div", { class: "chat-resumed small muted" }, `Continued from ${new Date(opts.record.updated).toLocaleString()}. Claude remembers this conversation.`));
+    setTimeout(() => (log.scrollTop = log.scrollHeight), 0);
+  } else add(h("div", { class: "chat-hello" }, h("b", {}, "Chat with Claude"), h("div", { class: "small muted" }, "Write below. Claude reads and changes files in this workspace; Reins checks every action and asks you before anything is changed. Past chats are under the clock button.")));
   return t;
 }
 
+// Exact versions, the way Claude Code lists them; "Other model ID" takes any other one.
 const CHAT_MODELS = [
   ["default", "Default (recommended)", "The model your Claude plan recommends"],
-  ["opus", "Opus", "For complex work and everyday tasks"],
-  ["fable", "Fable", "For your toughest challenges"],
-  ["sonnet", "Sonnet", "Most efficient for simpler tasks"],
-  ["haiku", "Haiku", "Fastest for quick answers"],
+  ["claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"],
+  ["claude-fable-5-2", "Fable 5.2", "For your toughest challenges"],
+  ["claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"],
+  ["claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers"],
+  ["claude-fable-5-1", "Fable 5.1", "Earlier Fable", "older"],
+  ["claude-haiku-4-5", "Haiku 4.5", "Earlier Haiku", "older"],
 ];
 const EFFORTS = [["", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
 const MODE_ICON = { ask: "shield", auto: "spark", plan: "book" };
@@ -1240,12 +1510,23 @@ function openModelMenu(anchor) {
   let eff = t.effort;
   const list = h("ul", { role: "listbox", "aria-label": "Select a model" });
   const pick = (id) => (t.setSettings(id, eff), closeMenu());
-  for (const [id, name, sub] of CHAT_MODELS) {
+  let olderShown = false;
+  for (const [id, name, sub, older] of CHAT_MODELS) {
+    if (older && !olderShown) (olderShown = true), list.append(h("li", { class: "sec", role: "presentation" }, "Earlier versions"));
     const on = id === t.model;
     list.append(h("li", { class: `model-opt${on ? " on" : ""}`, role: "option", "aria-selected": on ? "true" : "false", tabindex: "0", onclick: () => pick(id), onkeydown: (ev) => ev.key === "Enter" && pick(id) },
       h("div", {}, h("div", { class: "nm" }, id === "default" && t.modelName ? `${name} · ${t.modelName}` : name), h("div", { class: "sub" }, sub)),
       on ? iconEl("check") : ""));
   }
+  const known = CHAT_MODELS.some((m) => m[0] === t.model);
+  list.append(h("li", { class: `model-opt${known ? "" : " on"}`, role: "option", tabindex: "0", onclick: () => {
+    closeMenu();
+    openPalette([], "Type a model ID, for example claude-opus-5-5", (text) => {
+      const v = text.trim();
+      if (!/^[a-z][a-z0-9.\-[\]]{1,60}$/i.test(v)) return toast("That does not look like a model ID", true);
+      t.setSettings(v, t.effort);
+    });
+  } }, h("div", {}, h("div", { class: "nm" }, known ? "Other model ID…" : t.model), h("div", { class: "sub" }, "Any model Claude Code accepts")), known ? "" : iconEl("check")));
   const dots = h("div", { class: "effort-dots", role: "radiogroup", "aria-label": "Effort" });
   const effLabel = h("span", { class: "muted" });
   const paint = () => {
@@ -1321,11 +1602,21 @@ function renderTermTabs() {
 
 document.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => newTerminal(b.dataset.new)));
 $("#panelToggle").addEventListener("click", togglePanel);
+function renderLayoutToggles() {
+  $("#tglSide").classList.toggle("on", !$("#app").classList.contains("no-side"));
+  $("#tglPanel").classList.toggle("on", !$("#panel").classList.contains("collapsed"));
+  $("#tglAi").classList.toggle("on", !$("#app").classList.contains("no-ai"));
+}
+$("#tglSide").addEventListener("click", () => ($("#app").classList.toggle("no-side"), relayout(), renderLayoutToggles()));
+$("#tglPanel").addEventListener("click", () => ($("#panel").classList.contains("collapsed") && !S.terms.length ? newTerminal("") : togglePanel(), renderLayoutToggles()));
+$("#tglAi").addEventListener("click", () => (setDock($("#app").classList.contains("no-ai")), renderLayoutToggles()));
+new MutationObserver(renderLayoutToggles).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+new MutationObserver(renderLayoutToggles).observe($("#panel"), { attributes: true, attributeFilter: ["class"] });
 function togglePanel() {
   const p = $("#panel");
   p.classList.toggle("collapsed");
   localStorage.setItem("reins.panelOpen", p.classList.contains("collapsed") ? "0" : "1");
-  $("#panelToggle").innerHTML = icon(p.classList.contains("collapsed") ? "chev" : "chevdown");
+  relayout();
   relayout();
 }
 
@@ -1341,6 +1632,7 @@ function setDock(open) {
 }
 $("#aiToggle").addEventListener("click", () => setDock($("#app").classList.contains("no-ai")));
 $("#dockClose").addEventListener("click", () => setDock(false));
+$("#dockHistory").addEventListener("click", () => openChatHistory());
 $("#dockNew").addEventListener("click", () =>
   openPalette([
     { label: "New Claude chat", hint: "Conversation view", run: () => newSession("claude", false, "chat") },
@@ -1365,12 +1657,12 @@ $("#dockHints").innerHTML = [["@", "attach a file"], ["/", "commands"], [`${MOD}
   .map(([k, v]) => `<span><kbd>${esc(k)}</kbd> ${esc(v)}</span>`).join("");
 
 /** Claude opens as a chat by default; "terminal" gives its full-screen terminal app instead. */
-function newSession(cli, force = false, view = cli === "claude" ? localStorage.getItem("reins.claudeView") || "chat" : "terminal") {
+function newSession(cli, force = false, view = cli === "claude" ? localStorage.getItem("reins.claudeView") || "chat" : "terminal", chatOpts = {}) {
   if (cli && !force && !cliReady(cli)) return installSheet(cli);
   const chat = cli === "claude" && view === "chat";
   if (!chat && !terminalsReady()) return;
   setDock(true);
-  const t = chat ? createChat($("#dockTerms")) : createTerm($("#dockTerms"), cli);
+  const t = chat ? createChat($("#dockTerms"), chatOpts) : createTerm($("#dockTerms"), cli);
   if (cli === "claude" && !chat) t.title = "Claude terminal";
   D.sessions.push(t);
   focusSession(t.id);
@@ -1647,6 +1939,7 @@ const SLASH_MENU = () => [
       { cmd: "model", label: "/model  Switch model", icon: "spark", run: () => sendCli("/model") },
       { cmd: "export", label: "/export  Save the transcript", icon: "download", run: exportSession },
       { cmd: "sessions", label: "/sessions  All sessions", icon: "grid", run: openSessionMap },
+      { cmd: "history", label: "/history  Past chats", icon: "clock", run: openChatHistory },
     ],
   },
   {
@@ -1700,6 +1993,59 @@ const ago = (ms) => {
   const s = Math.floor(ms / 1000);
   return s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 };
+/** Every saved conversation in this workspace: search, open (it continues), or delete. */
+async function openChatHistory() {
+  closeSheet();
+  const list = await api("/api/chats").catch((e) => (toast(e.message, true), []));
+  const input = h("input", { class: "input", type: "search", placeholder: "Search chats", "aria-label": "Search chats" });
+  const box = h("div", { class: "group history" });
+  const day = (ms) => {
+    const d = new Date(ms), now = new Date();
+    const diff = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+    return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : diff < 7 ? "This week" : d.toLocaleDateString([], { month: "long", year: "numeric" });
+  };
+  const render = () => {
+    const q = input.value.toLowerCase().trim();
+    const hits = list.filter((c) => !q || c.title.toLowerCase().includes(q));
+    box.replaceChildren();
+    let group = "";
+    for (const c of hits) {
+      const g = day(c.updated);
+      if (g !== group) box.append(h("div", { class: "group-title" }, (group = g)));
+      const del = h("button", { class: "icon-btn sm", title: "Delete chat", "aria-label": `Delete ${c.title}`, html: icon("trash") });
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete "${c.title}"?`)) return;
+        await api(`/api/chats/${c.id}/delete`, {}).catch((er) => toast(er.message, true));
+        list.splice(list.indexOf(c), 1);
+        render();
+      });
+      box.append(h("div", { class: "row click", tabindex: "0", onclick: () => resumeChat(c.id), onkeydown: (e) => e.key === "Enter" && resumeChat(c.id) },
+        h("div", { class: "grow" }, h("div", { class: "title" }, c.title), h("div", { class: "sub" }, `${new Date(c.updated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${c.model === "default" ? "Default model" : c.model}`)),
+        del));
+    }
+    if (!hits.length) box.append(h("div", { class: "row" }, h("div", { class: "grow small muted" }, list.length ? "No chat matches." : "No chats yet. Conversations with Claude appear here.")));
+  };
+  input.addEventListener("input", render);
+  render();
+  document.body.append(
+    h("div", { class: "overlay", onclick: closeSheet }),
+    h("div", { class: "sheet history-sheet", role: "dialog", "aria-label": "Chat history" },
+      h("div", { class: "head" }, h("h2", {}, "Chat history"), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+      input, box),
+  );
+  input.focus();
+}
+async function resumeChat(id) {
+  closeSheet();
+  const open = D.sessions.find((x) => x.chat && x.resumeId === id && x.alive);
+  if (open) return focusSession(open.id);
+  const rec = await api(`/api/chats/${id}`).catch((e) => toast(e.message, true));
+  if (!rec) return;
+  const t = newSession("claude", false, "chat", { resume: id, record: rec });
+  if (t) (t.resumeId = id), renderDockTabs();
+}
+
 function openSessionMap() {
   closeSheet();
   const all = [...D.sessions.map((t) => ({ t, where: "AI panel" })), ...S.terms.map((t) => ({ t, where: "Terminal" }))];
@@ -2202,7 +2548,9 @@ const TOUR = [
   { sel: ".activitybar", title: "Sections", text: "Each icon opens a section: files, search, Prompt Studio, skills, supervisor, savings, connections and extensions. Click the same icon again to hide the side panel." },
   { sel: ".sidebar", title: "Side panel", text: "Shows the section you picked. In Explorer you see your project's files: click one to open it in the editor." },
   { sel: ".workbench", title: "Editor", text: "Files and pages open here as tabs, like in VS Code. Edit, then press " + MOD + " S to save." },
-  { sel: ".aidock", title: "AI assistant", text: "Pick Claude, Codex or Gemini here. It runs in a real terminal on this computer. Write in your own words: Reins turns it into a clear brief before sending." },
+  { sel: ".menubar", title: "Menus", text: "File, Edit, Selection, View, Go, Run, Terminal and Help work as in VS Code. File > New File asks which folder and which kind of file." },
+  { sel: ".aidock", title: "AI assistant", text: "Pick Claude, Codex or Gemini here. Claude opens as a chat: write in your own words, paste screenshots, pick the model, and find past chats under the clock button." },
+  { sel: ".layout-toggles", title: "Layout", text: "Show or hide the file side bar, the terminal and the AI panel. The terminal stays out of the way until you open it here, from the Terminal menu, or with Ctrl `." },
   { sel: "#plusBtn", title: "Add context", text: "Attach the file you are working on, some selected code, a web page or a skill, so the AI knows exactly what you mean. Typing @ does the same for files." },
   { sel: "#slashBtn", title: "Commands", text: "Type / to see everything you can do: stop the AI, clear its memory, save the conversation, start a supervised task and more." },
   { sel: ".mode-pill", title: "Refine", text: "When this is on, Reins rewrites your message as a precise brief (goal, must, must not, output) before the AI sees it. Fewer misunderstandings, fewer wasted tokens." },
@@ -2311,10 +2659,12 @@ const COMMANDS = () => [
   { label: "AI: attach selected code", run: attachSelection },
   { label: "AI: add a web page", run: addLink },
   { label: "AI: all sessions", run: openSessionMap },
+  { label: "AI: chat history", run: openChatHistory },
   { label: "AI: export transcript", run: exportSession },
   { label: "Supervisor: new task", run: openTaskForm },
   { label: "Skills: new skill", run: openSkillEditor },
-  { label: "File: new file", run: () => newEntry(false) },
+  { label: "File: new file…", run: () => newFileDialog() },
+  { label: "File: new file in the tree", run: () => newEntry(false) },
   { label: "File: new folder", run: () => newEntry(true) },
   { label: "File: save", hint: `${MOD} S`, run: saveActive },
   { label: "View: toggle sidebar", hint: `${MOD} B`, run: () => $("#app").classList.toggle("no-side") },
@@ -2333,6 +2683,495 @@ const COMMANDS = () => [
   ...VIEWS.map((v) => ({ label: `Show: ${v.title}`, run: () => showView(v.id) })),
   { label: "Account: sign out", run: () => $("#logoutBtn").click() },
 ];
+
+// ---------------------------------------------------------------- menu bar (File ... Help) and the gear menu
+// Every entry runs something real. Shortcuts the browser keeps for itself (Ctrl N, Ctrl W, Ctrl T)
+// are replaced by Alt versions, and the menu shows the ones that actually work here.
+const ed = (id) => () => {
+  if (!editor || !activeFileTab()) return toast("Open a file first", true);
+  editor.focus();
+  editor.trigger("menu", id, null);
+};
+const fileTabs = () => S.tabs.filter((t) => t.kind === "file");
+async function saveAll() {
+  const dirty = fileTabs().filter(isDirty);
+  for (const t of dirty) {
+    try {
+      await api("/api/fs/write", { path: t.path, content: t.model.getValue() });
+      t.saved = t.model.getAlternativeVersionId();
+    } catch (e) {
+      toast(`${t.title}: ${e.message}`, true);
+    }
+  }
+  renderTabs();
+  toast(dirty.length ? `Saved ${dirty.length} file${dirty.length > 1 ? "s" : ""}` : "Nothing to save");
+}
+async function revertActive() {
+  const t = activeFileTab();
+  if (!t) return;
+  const f = await api(`/api/fs/read?path=${encodeURIComponent(t.path)}`).catch((e) => toast(e.message, true));
+  if (!f || f.binary) return;
+  t.model.setValue(f.content);
+  t.saved = t.model.getAlternativeVersionId();
+  renderTabs();
+  toast(`Reverted ${t.title}`);
+}
+function closeAll() {
+  for (const t of [...S.tabs]) closeTab(t.id);
+}
+let autoSave = localStorage.getItem("reins.autoSave") === "1";
+let autoSaveTimer = null;
+function toggleAutoSave() {
+  autoSave = !autoSave;
+  localStorage.setItem("reins.autoSave", autoSave ? "1" : "0");
+  toast(autoSave ? "Auto save on: files save a second after you stop typing" : "Auto save off");
+}
+function hookAutoSave() {
+  if (!editor || editor._autoSaveHooked) return;
+  editor._autoSaveHooked = true;
+  editor.onDidChangeModelContent(() => {
+    if (!autoSave) return;
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => activeFileTab() && isDirty(activeFileTab()) && saveActive(), 1000);
+  });
+}
+setInterval(hookAutoSave, 1000);
+
+// back / forward between editors
+const NAV = { back: [], fwd: [], last: null, moving: false };
+setInterval(() => {
+  if (S.active && S.active !== NAV.last) {
+    if (NAV.last && !NAV.moving) (NAV.back.push(NAV.last), (NAV.fwd = []));
+    NAV.last = S.active;
+    NAV.moving = false;
+  }
+}, 300);
+function navGo(dir) {
+  const from = dir < 0 ? NAV.back : NAV.fwd, to = dir < 0 ? NAV.fwd : NAV.back;
+  while (from.length) {
+    const id = from.pop();
+    if (S.tabs.some((t) => t.id === id)) {
+      to.push(S.active);
+      NAV.moving = true;
+      NAV.last = id;
+      return activate(id);
+    }
+  }
+  toast(dir < 0 ? "Nothing to go back to" : "Nothing to go forward to");
+}
+const nextTab = (d) => {
+  if (!S.tabs.length) return;
+  const i = S.tabs.findIndex((t) => t.id === S.active);
+  activate(S.tabs[(i + d + S.tabs.length) % S.tabs.length].id);
+};
+
+// zoom = editor and terminal font size
+function zoom(d) {
+  const size = d === 0 ? 13 : Math.max(9, Math.min(28, Number(localStorage.getItem("reins.fontSize") || 13) + d));
+  localStorage.setItem("reins.fontSize", String(size));
+  editor?.updateOptions({ fontSize: size });
+  [...S.terms, ...D.sessions].forEach((t) => t.xterm && ((t.xterm.options.fontSize = size), t.fit?.fit()));
+  document.documentElement.style.setProperty("--chat-size", `${size}px`);
+  toast(`Text size ${size}`);
+}
+function toggleMinimap() {
+  const on = localStorage.getItem("reins.minimap") !== "1";
+  localStorage.setItem("reins.minimap", on ? "1" : "0");
+  editor?.updateOptions({ minimap: { enabled: on, renderCharacters: false } });
+}
+function toggleWordWrap() {
+  const on = localStorage.getItem("reins.wrap") !== "1";
+  localStorage.setItem("reins.wrap", on ? "1" : "0");
+  editor?.updateOptions({ wordWrap: on ? "on" : "off" });
+}
+function setDensity(d) {
+  localStorage.setItem("reins.density", d);
+  document.documentElement.dataset.density = d;
+}
+document.documentElement.dataset.density = localStorage.getItem("reins.density") || "comfortable";
+const setTheme = (v) => (localStorage.setItem("reins.theme", v), applyTheme());
+
+// Run / Terminal
+function activeTerminal() {
+  return S.terms.find((t) => t.id === S.activeTerm && t.alive) || newTerminal("");
+}
+function runInTerminal(cmd) {
+  const t = activeTerminal();
+  if (!t) return;
+  $("#panel").classList.remove("collapsed");
+  relayout();
+  writeToSession(t, cmd, true);
+}
+const RUNNERS = { js: "node", mjs: "node", cjs: "node", ts: "npx tsx", py: "python", sh: "bash", ps1: "powershell -ExecutionPolicy Bypass -File", rb: "ruby", go: "go run", php: "php" };
+function runActiveFile() {
+  const t = activeFileTab();
+  if (!t) return toast("Open a file to run", true);
+  const ext = t.path.split(".").pop().toLowerCase();
+  if (["html", "htm"].includes(ext)) return openPreview();
+  const r = RUNNERS[ext];
+  if (!r) return toast(`Reins does not know how to run .${ext} files`, true);
+  const go = () => runInTerminal(`${r} "${t.path}"`);
+  isDirty(t) ? saveActive().then(go) : go();
+}
+function runSelection() {
+  const t = activeFileTab();
+  const sel = editor?.getSelection();
+  const text = t && sel && !sel.isEmpty() ? t.model.getValueInRange(sel) : t ? t.model.getLineContent(editor.getPosition().lineNumber) : "";
+  if (!text.trim()) return toast("Select some text in the editor first", true);
+  runInTerminal(text);
+}
+async function runTask() {
+  const pkg = await api("/api/fs/read?path=package.json").catch(() => null);
+  let scripts = {};
+  try {
+    scripts = JSON.parse(pkg?.content || "{}").scripts || {};
+  } catch {
+    /* not JSON */
+  }
+  const names = Object.keys(scripts);
+  if (!names.length) return toast("No tasks: package.json has no scripts", true);
+  openPalette(names.map((n) => ({ label: n, hint: scripts[n], run: () => runInTerminal(`${/Win/.test(navigator.platform) ? "npm.cmd" : "npm"} run ${n}`) })), "Run a task from package.json");
+}
+function killTerminal() {
+  if (S.activeTerm) closeTerm(S.activeTerm);
+  else toast("No terminal is open", true);
+}
+function clearTerminal() {
+  const t = S.terms.find((x) => x.id === S.activeTerm);
+  t ? t.xterm.clear() : toast("No terminal is open", true);
+}
+
+function shortcutsSheet() {
+  closeSheet();
+  const rows = [];
+  for (const m of MENUBAR()) for (const it of m.items) if (it && it !== "-" && it.k) rows.push([`${m.title}: ${it.label.replace(/…$/, "")}`, it.k]);
+  rows.push(["Editor: everything VS Code's editor does", "same keys"]);
+  const filter = h("input", { placeholder: "Search shortcuts", "aria-label": "Search shortcuts" });
+  const list = h("div", { class: "group" });
+  const render = () => {
+    const q = filter.value.toLowerCase();
+    list.replaceChildren(...rows.filter(([a, b]) => !q || a.toLowerCase().includes(q) || b.toLowerCase().includes(q)).map(([a, b]) => h("div", { class: "row" }, h("div", { class: "grow" }, a), h("kbd", {}, b))));
+  };
+  filter.addEventListener("input", render);
+  render();
+  document.body.append(
+    h("div", { class: "overlay", onclick: closeSheet }),
+    h("div", { class: "sheet shortcuts", role: "dialog", "aria-label": "Keyboard shortcuts" },
+      h("div", { class: "head" }, h("h2", {}, "Keyboard shortcuts"), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+      filter, list),
+  );
+  filter.focus();
+}
+function aboutSheet() {
+  closeSheet();
+  document.body.append(
+    h("div", { class: "overlay", onclick: closeSheet }),
+    h("div", { class: "sheet", role: "dialog", "aria-label": "About" },
+      h("div", { class: "head" }, h("h2", {}, "Reins Studio"), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+      h("div", { class: "group" },
+        h("div", { class: "row" }, h("div", { class: "grow" }, "Version"), h("b", {}, S.state?.version || "0.1.0")),
+        h("div", { class: "row" }, h("div", { class: "grow" }, "Workspace"), h("span", { class: "muted" }, S.state?.workspace || "")),
+        h("div", { class: "row" }, h("div", { class: "grow" }, "License"), h("span", {}, "MIT"))),
+    ),
+  );
+}
+const openUrl = (u) => window.open(u, "_blank", "noopener");
+const REPO = "https://github.com/astrospacelive-maker/reins";
+
+const MENUBAR = () => [
+  { title: "File", items: [
+    { label: "New File…", k: "Alt N", run: () => newFileDialog() },
+    { label: "New File Here (in the tree)", run: () => newEntry(false) },
+    { label: "New Folder…", run: () => newEntry(true) },
+    { label: "New Terminal", k: `${MOD} \``, run: () => newTerminal("") },
+    "-",
+    { label: "Open File…", k: `${MOD} P`, run: quickOpen },
+    { label: "Open Folder…", run: () => toast("Reins opens one folder per run. Start it in another folder: reins serve --dir <folder>") },
+    "-",
+    { label: "Save", k: `${MOD} S`, run: saveActive },
+    { label: "Save All", k: `${MOD} Alt S`, run: saveAll },
+    { label: "Auto Save", check: () => autoSave, run: toggleAutoSave },
+    "-",
+    { label: "Preferences", sub: [
+      { label: "Settings", k: `${MOD} ,`, run: () => showView("settings") },
+      { label: "Extensions", k: `${MOD} Shift X`, run: () => showView("extensions") },
+      { label: "Keyboard Shortcuts", run: shortcutsSheet },
+      { label: "Theme", sub: [
+        { label: "Light", check: () => localStorage.getItem("reins.theme") === "light", run: () => setTheme("light") },
+        { label: "Dark", check: () => localStorage.getItem("reins.theme") === "dark", run: () => setTheme("dark") },
+        { label: "Same as system", check: () => !["light", "dark"].includes(localStorage.getItem("reins.theme")), run: () => setTheme("system") },
+      ] },
+    ] },
+    "-",
+    { label: "Revert File", run: revertActive },
+    { label: "Close Editor", k: "Alt W", run: () => S.active && closeTab(S.active) },
+    { label: "Close All Editors", run: closeAll },
+    "-",
+    { label: "Sign Out", run: () => $("#logoutBtn").click() },
+  ] },
+  { title: "Edit", items: [
+    { label: "Undo", k: `${MOD} Z`, run: ed("undo") },
+    { label: "Redo", k: `${MOD} Y`, run: ed("redo") },
+    "-",
+    { label: "Cut", k: `${MOD} X`, run: ed("editor.action.clipboardCutAction") },
+    { label: "Copy", k: `${MOD} C`, run: ed("editor.action.clipboardCopyAction") },
+    { label: "Paste", k: `${MOD} V`, run: async () => {
+      if (!editor || !activeFileTab()) return toast("Open a file first", true);
+      const text = await navigator.clipboard.readText().catch(() => null);
+      if (text == null) return toast(`Use ${MOD} V: the browser blocked clipboard reading`, true);
+      editor.focus();
+      editor.executeEdits("menu", editor.getSelections().map((s) => ({ range: s, text, forceMoveMarkers: true })));
+    } },
+    "-",
+    { label: "Find", k: `${MOD} F`, run: ed("actions.find") },
+    { label: "Replace", k: `${MOD} H`, run: ed("editor.action.startFindReplaceAction") },
+    { label: "Find in Files", k: `${MOD} Shift F`, run: () => showView("search") },
+    "-",
+    { label: "Toggle Line Comment", k: `${MOD} /`, run: ed("editor.action.commentLine") },
+    { label: "Toggle Block Comment", k: "Shift Alt A", run: ed("editor.action.blockComment") },
+    { label: "Format Document", k: "Shift Alt F", run: ed("editor.action.formatDocument") },
+  ] },
+  { title: "Selection", items: [
+    { label: "Select All", k: `${MOD} A`, run: ed("editor.action.selectAll") },
+    { label: "Expand Selection", k: "Shift Alt →", run: ed("editor.action.smartSelect.expand") },
+    { label: "Shrink Selection", k: "Shift Alt ←", run: ed("editor.action.smartSelect.shrink") },
+    "-",
+    { label: "Copy Line Up", k: "Shift Alt ↑", run: ed("editor.action.copyLinesUpAction") },
+    { label: "Copy Line Down", k: "Shift Alt ↓", run: ed("editor.action.copyLinesDownAction") },
+    { label: "Move Line Up", k: "Alt ↑", run: ed("editor.action.moveLinesUpAction") },
+    { label: "Move Line Down", k: "Alt ↓", run: ed("editor.action.moveLinesDownAction") },
+    { label: "Duplicate Selection", run: ed("editor.action.duplicateSelection") },
+    "-",
+    { label: "Add Cursor Above", k: `${MOD} Alt ↑`, run: ed("editor.action.insertCursorAbove") },
+    { label: "Add Cursor Below", k: `${MOD} Alt ↓`, run: ed("editor.action.insertCursorBelow") },
+    { label: "Add Cursors to Line Ends", k: "Shift Alt I", run: ed("editor.action.insertCursorAtEndOfEachLineSelected") },
+    { label: "Add Next Occurrence", k: `${MOD} D`, run: ed("editor.action.addSelectionToNextFindMatch") },
+    { label: "Select All Occurrences", k: `${MOD} Shift L`, run: ed("editor.action.selectHighlights") },
+  ] },
+  { title: "View", items: [
+    { label: "Command Palette…", k: `${MOD} Shift P`, run: () => openPalette(COMMANDS()) },
+    { label: "Open View…", sub: VIEWS.map((v) => ({ label: v.title, run: () => showView(v.id) })) },
+    "-",
+    { label: "Appearance", sub: [
+      { label: "Primary Side Bar", k: `${MOD} B`, check: () => !$("#app").classList.contains("no-side"), run: () => ($("#app").classList.toggle("no-side"), relayout()) },
+      { label: "Panel (Terminal)", k: `${MOD} J`, check: () => !$("#panel").classList.contains("collapsed"), run: togglePanel },
+      { label: "AI Panel", k: `${MOD} Alt I`, check: () => !$("#app").classList.contains("no-ai"), run: () => setDock($("#app").classList.contains("no-ai")) },
+      "-",
+      { label: "Minimap", check: () => localStorage.getItem("reins.minimap") === "1", run: toggleMinimap },
+      "-",
+      { label: "Zoom In", k: `${MOD} =`, run: () => zoom(1) },
+      { label: "Zoom Out", k: `${MOD} -`, run: () => zoom(-1) },
+      { label: "Reset Zoom", k: `${MOD} 0`, run: () => zoom(0) },
+    ] },
+    "-",
+    { label: "Explorer", k: `${MOD} Shift E`, run: () => showView("explorer") },
+    { label: "Search", k: `${MOD} Shift F`, run: () => showView("search") },
+    { label: "Extensions", k: `${MOD} Shift X`, run: () => showView("extensions") },
+    { label: "Terminal", k: `${MOD} \``, run: () => (S.terms.length ? togglePanel() : newTerminal("")) },
+    { label: "Preview", run: () => openPreview() },
+    "-",
+    { label: "Word Wrap", k: "Alt Z", check: () => localStorage.getItem("reins.wrap") === "1", run: toggleWordWrap },
+  ] },
+  { title: "Go", items: [
+    { label: "Back", k: "Alt ←", run: () => navGo(-1) },
+    { label: "Forward", k: "Alt →", run: () => navGo(1) },
+    "-",
+    { label: "Next Editor", k: "Alt PgDn", run: () => nextTab(1) },
+    { label: "Previous Editor", k: "Alt PgUp", run: () => nextTab(-1) },
+    "-",
+    { label: "Go to File…", k: `${MOD} P`, run: quickOpen },
+    { label: "Go to Symbol in Editor…", k: `${MOD} Shift O`, run: ed("editor.action.quickOutline") },
+    { label: "Go to Line…", k: `${MOD} G`, run: ed("editor.action.gotoLine") },
+    "-",
+    { label: "Go to Definition", k: "F12", run: ed("editor.action.revealDefinition") },
+    { label: "Go to References", k: "Shift F12", run: ed("editor.action.goToReferences") },
+    { label: "Go to Bracket", k: `${MOD} Shift \\`, run: ed("editor.action.jumpToBracket") },
+    { label: "Next Problem", k: "F8", run: ed("editor.action.marker.next") },
+    { label: "Previous Problem", k: "Shift F8", run: ed("editor.action.marker.prev") },
+  ] },
+  { title: "Run", items: [
+    { label: "Run Active File", k: "F5", run: runActiveFile },
+    { label: "Run Selected Text", run: runSelection },
+    { label: "Run Task…", run: runTask },
+    "-",
+    { label: "Open Preview", run: () => openPreview() },
+    { label: "Ask Claude to Fix the Problems", run: () => {
+      const t = activeFileTab();
+      if (!t) return toast("Open a file first", true);
+      const marks = monaco.editor.getModelMarkers({ resource: t.model.uri });
+      const text = marks.length ? `Fix these problems in ${t.path}:\n${marks.slice(0, 20).map((m) => `line ${m.startLineNumber}: ${m.message}`).join("\n")}` : `Check ${t.path} for bugs and fix them.`;
+      sendToTerminal(text);
+    } },
+  ] },
+  { title: "Terminal", items: [
+    { label: "New Terminal", k: `${MOD} \``, run: () => newTerminal("") },
+    { label: "New AI Session…", run: () => $("#dockNew").click() },
+    "-",
+    { label: "Run Task…", run: runTask },
+    { label: "Run Active File", run: runActiveFile },
+    { label: "Run Selected Text", run: runSelection },
+    "-",
+    { label: "Clear Terminal", run: clearTerminal },
+    { label: "Kill Terminal", run: killTerminal },
+  ] },
+  { title: "Help", items: [
+    { label: "Welcome", run: openWelcome },
+    { label: "Show the Guide", run: () => startTour(0) },
+    { label: "Show All Commands", k: `${MOD} Shift P`, run: () => openPalette(COMMANDS()) },
+    { label: "Keyboard Shortcuts", run: shortcutsSheet },
+    "-",
+    { label: "Documentation", run: () => openUrl(`${REPO}#readme`) },
+    { label: "Report Issue", run: () => openUrl(`${REPO}/issues/new`) },
+    { label: "Security Policy", run: () => openUrl(`${REPO}/blob/main/SECURITY.md`) },
+    "-",
+    { label: "About", run: aboutSheet },
+  ] },
+];
+
+const GEAR_MENU = () => [
+  { label: "Command Palette…", k: `${MOD} Shift P`, run: () => openPalette(COMMANDS()) },
+  "-",
+  { label: "Settings", k: `${MOD} ,`, run: () => showView("settings") },
+  { label: "Extensions", k: `${MOD} Shift X`, run: () => showView("extensions") },
+  { label: "Keyboard Shortcuts", run: shortcutsSheet },
+  { label: "Skills", run: () => showView("skills") },
+  { label: "Tasks", run: runTask },
+  { label: "Themes", sub: [
+    { label: "Light", check: () => localStorage.getItem("reins.theme") === "light", run: () => setTheme("light") },
+    { label: "Dark", check: () => localStorage.getItem("reins.theme") === "dark", run: () => setTheme("dark") },
+    { label: "Same as system", check: () => !["light", "dark"].includes(localStorage.getItem("reins.theme")), run: () => setTheme("system") },
+  ] },
+  { label: "Layout Density", sub: [
+    { label: "Comfortable", check: () => document.documentElement.dataset.density !== "compact", run: () => setDensity("comfortable") },
+    { label: "Compact", check: () => document.documentElement.dataset.density === "compact", run: () => setDensity("compact") },
+  ] },
+  "-",
+  { label: "Connect an AI App", run: () => showView("connect") },
+  { label: "Show the Guide", run: () => startTour(0) },
+  { label: "Sign Out", run: () => $("#logoutBtn").click() },
+];
+
+/** A dropdown with separators, check marks, shortcuts and submenus; arrow keys work as in VS Code. */
+const MB = { open: null, bar: null };
+function closeDrop() {
+  document.querySelectorAll(".dropdown").forEach((d) => d.remove());
+  document.querySelector(".overlay.drop")?.remove();
+  MB.bar?.querySelectorAll("button").forEach((b) => b.classList.remove("on"));
+  MB.open = null;
+}
+function dropdown(anchor, items, { level = 0, side = false, onKeyNav } = {}) {
+  if (level === 0) {
+    closeDrop();
+    document.body.append(h("div", { class: "overlay clear drop", onclick: closeDrop }));
+  } else document.querySelectorAll(".dropdown").forEach((d) => Number(d.dataset.level) >= level && d.remove());
+  const el = h("div", { class: "dropdown", role: "menu", "data-level": String(level) });
+  const entries = [];
+  for (const it of items) {
+    if (it === "-") { el.append(h("div", { class: "sep", role: "separator" })); continue; }
+    const checked = it.check?.();
+    const row = h("button", { class: `dd-item${it.sub ? " has-sub" : ""}`, type: "button", role: it.check ? "menuitemcheckbox" : "menuitem", "aria-checked": it.check ? String(!!checked) : null },
+      h("span", { class: "ck" }, checked ? iconEl("check") : ""),
+      h("span", { class: "lb" }, it.label),
+      it.k ? h("span", { class: "kb" }, it.k) : "",
+      it.sub ? h("span", { class: "ar" }, iconEl("chev")) : "");
+    const openSub = () => dropdown(row, it.sub, { level: level + 1, side: true, onKeyNav });
+    row.addEventListener("mouseenter", () => {
+      row.focus({ preventScroll: true });
+      if (it.sub) openSub();
+      else document.querySelectorAll(".dropdown").forEach((d) => Number(d.dataset.level) > level && d.remove());
+    });
+    row.addEventListener("click", () => (it.sub ? openSub() : (closeDrop(), it.run?.())));
+    row._open = it.sub ? openSub : null;
+    entries.push(row);
+    el.append(row);
+  }
+  el.addEventListener("keydown", (e) => {
+    const i = entries.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") entries[(i + 1) % entries.length].focus();
+    else if (e.key === "ArrowUp") entries[(i - 1 + entries.length) % entries.length].focus();
+    else if (e.key === "ArrowRight" && entries[i]?._open) (entries[i]._open(), document.querySelector(`.dropdown[data-level="${level + 1}"] .dd-item`)?.focus());
+    else if (e.key === "ArrowLeft" && level > 0) (el.remove(), anchor.focus());
+    else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && onKeyNav) onKeyNav(e.key === "ArrowLeft" ? -1 : 1);
+    else if (e.key === "Escape") (closeDrop(), anchor.focus?.());
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  document.body.append(el);
+  const r = anchor.getBoundingClientRect();
+  const w = el.offsetWidth, hh = el.offsetHeight;
+  let x = side ? r.right + 2 : r.left, y = side ? r.top - 5 : r.bottom + 4;
+  if (x + w > innerWidth - 8) x = side ? r.left - w - 2 : innerWidth - w - 8;
+  if (y + hh > innerHeight - 8) y = Math.max(8, side ? innerHeight - hh - 8 : r.top - hh - 4);
+  el.style.left = `${Math.max(8, x)}px`;
+  el.style.top = `${y}px`;
+  return el;
+}
+
+function buildMenuBar() {
+  const bar = h("nav", { class: "menubar", "aria-label": "Menu" });
+  MB.bar = bar;
+  const menus = MENUBAR();
+  const open = (i, focus) => {
+    const btn = bar.children[i];
+    const d = dropdown(btn, MENUBAR()[i].items, { onKeyNav: (dir) => open((i + dir + menus.length) % menus.length, true) });
+    btn.classList.add("on");
+    MB.open = i;
+    if (focus) d.querySelector(".dd-item")?.focus();
+  };
+  menus.forEach((m, i) => {
+    const b = h("button", { type: "button", "aria-haspopup": "menu" }, m.title);
+    b.addEventListener("click", () => (MB.open === i ? closeDrop() : open(i)));
+    b.addEventListener("mouseenter", () => MB.open !== null && MB.open !== i && open(i));
+    b.addEventListener("keydown", (e) => e.key === "ArrowDown" && (e.preventDefault(), open(i, true)));
+    bar.append(b);
+  });
+  // While a menu is open, moving along the bar switches menus (the click-catcher covers the bar).
+  document.addEventListener("mousemove", (e) => {
+    if (MB.open === null) return;
+    [...bar.children].forEach((b, i) => {
+      const r = b.getBoundingClientRect();
+      if (i !== MB.open && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) open(i);
+    });
+  });
+  $(".titlebar .brand").after(bar);
+}
+buildMenuBar();
+// The gear at the bottom of the activity bar opens the same kind of menu VS Code has.
+const gearBtn = $('.act[data-view="settings"]');
+gearBtn.onclick = null;
+gearBtn.addEventListener("click", (e) => {
+  e.stopImmediatePropagation();
+  dropdown(gearBtn, GEAR_MENU(), { side: true });
+  document.querySelector(".dropdown .dd-item")?.focus();
+}, true);
+
+// Shortcuts that the menus promise.
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  let fn = null;
+  if (e.altKey && !mod && k === "n") fn = () => newFileDialog();
+  else if (e.altKey && !mod && k === "w") fn = () => S.active && closeTab(S.active);
+  else if (e.altKey && !mod && k === "z") fn = toggleWordWrap;
+  else if (e.altKey && !mod && e.key === "ArrowLeft" && !document.activeElement?.closest?.(".monaco-editor")) fn = () => navGo(-1);
+  else if (e.altKey && !mod && e.key === "ArrowRight" && !document.activeElement?.closest?.(".monaco-editor")) fn = () => navGo(1);
+  else if (e.altKey && !mod && e.key === "PageDown") fn = () => nextTab(1);
+  else if (e.altKey && !mod && e.key === "PageUp") fn = () => nextTab(-1);
+  else if (mod && e.altKey && k === "s") fn = saveAll;
+  else if (mod && !e.shiftKey && k === ",") fn = () => showView("settings");
+  else if (mod && e.shiftKey && k === "x") fn = () => showView("extensions");
+  else if (mod && e.shiftKey && k === "e") fn = () => showView("explorer");
+  else if (mod && e.shiftKey && k === "f" && !document.activeElement?.closest?.(".monaco-editor")) fn = () => showView("search");
+  else if (mod && !e.shiftKey && k === "j") fn = togglePanel;
+  else if (mod && (k === "=" || k === "+")) fn = () => zoom(1);
+  else if (mod && k === "-") fn = () => zoom(-1);
+  else if (mod && k === "0") fn = () => zoom(0);
+  else if (e.key === "F5" && !mod) fn = runActiveFile;
+  if (!fn) return;
+  e.preventDefault();
+  fn();
+});
 
 async function quickOpen() {
   if (!S.files) S.files = await api("/api/fs/files").catch(() => []);

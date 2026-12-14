@@ -4,7 +4,7 @@
 // (Allow / Deny in the chat) unless it is read-only or the user chose automatic edits.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WebSocket } from "ws";
 import { HOME, logEvent } from "./db.js";
@@ -28,6 +28,68 @@ interface Chat {
   allowAlways: Set<string>;
   pending: Map<string, (d: "allow" | "deny" | "always") => void>;
   mcpConfig: string;
+  log: HistoryItem[];
+  title: string;
+  created: number;
+  saveTimer: NodeJS.Timeout | null;
+}
+
+// ---------------------------------------------------------------- history
+// Each conversation is kept in ~/.reins/chats/<session id>.json (private to this user), so it can be
+// read again and continued with --resume. Long tool output is shortened before it is stored.
+type HistoryItem = { t: "user"; text: string; images: number; ts: number } | { t: "ev"; ev: unknown } | { t: "supervisor"; tool: string; reason: string };
+export interface ChatRecord { id: string; title: string; cwd: string; created: number; updated: number; model: string; items: HistoryItem[] }
+const CHATS_DIR = () => join(HOME, "chats");
+const okId = (id: string) => /^[\w-]{8,64}$/.test(id);
+const shorten = (v: unknown): unknown => {
+  if (typeof v === "string") return v.length > 4000 ? `${v.slice(0, 4000)}\n… (${v.length - 4000} more characters)` : v;
+  if (Array.isArray(v)) return v.map(shorten);
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if (o.type === "image") return { type: "image", omitted: true };
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, shorten(x)]));
+  }
+  return v;
+};
+export function listChats(cwd?: string): Omit<ChatRecord, "items">[] {
+  if (!existsSync(CHATS_DIR())) return [];
+  const out: Omit<ChatRecord, "items">[] = [];
+  for (const f of readdirSync(CHATS_DIR())) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(CHATS_DIR(), f), "utf8")) as ChatRecord;
+      if (!cwd || r.cwd === cwd) out.push({ id: r.id, title: r.title, cwd: r.cwd, created: r.created, updated: r.updated, model: r.model });
+    } catch {
+      /* a damaged file is skipped */
+    }
+  }
+  return out.sort((a, b) => b.updated - a.updated);
+}
+export function readChat(id: string): ChatRecord | null {
+  if (!okId(id)) return null;
+  try {
+    return JSON.parse(readFileSync(join(CHATS_DIR(), `${id}.json`), "utf8")) as ChatRecord;
+  } catch {
+    return null;
+  }
+}
+export function deleteChat(id: string): boolean {
+  if (!okId(id) || !existsSync(join(CHATS_DIR(), `${id}.json`))) return false;
+  rmSync(join(CHATS_DIR(), `${id}.json`));
+  return true;
+}
+function record(chat: Chat, item: HistoryItem) {
+  chat.log.push(item);
+  if (chat.log.length > 3000) chat.log.splice(0, chat.log.length - 3000);
+  if (chat.saveTimer) clearTimeout(chat.saveTimer);
+  chat.saveTimer = setTimeout(() => saveChat(chat), 800);
+}
+function saveChat(chat: Chat) {
+  chat.saveTimer = null;
+  if (!chat.sessionId || !okId(chat.sessionId) || !chat.log.some((x) => x.t === "user")) return;
+  mkdirSync(CHATS_DIR(), { recursive: true });
+  const rec: ChatRecord = { id: chat.sessionId, title: chat.title, cwd: chat.cwd, created: chat.created, updated: Date.now(), model: chat.model, items: chat.log };
+  writeFileSync(join(CHATS_DIR(), `${chat.sessionId}.json`), JSON.stringify(rec), { mode: 0o600 });
 }
 const chats = new Map<string, Chat>();
 
@@ -43,6 +105,7 @@ export async function requestApproval(chatId: string, tool: string, input: Recor
   const reason = preToolVerdict(tool, input, chat.cwd);
   if (reason) {
     send(chat, { t: "supervisor", tool, input, reason });
+    record(chat, { t: "supervisor", tool, reason });
     return { behavior: "deny", message: reason };
   }
   const allow: Decision = { behavior: "allow", updatedInput: input };
@@ -126,7 +189,11 @@ function start(chat: Chat) {
         logEvent({ kind: "ai-usage", source: "chat", detail: { cost: ev.total_cost_usd, turns: ev.num_turns, ms: ev.duration_ms } });
         if (ev.is_error && /log ?in|authenticat|api key|credential/i.test(String(ev.result ?? ""))) send(chat, { t: "auth" });
       }
-      if (["system", "assistant", "user", "result"].includes(String(ev.type))) send(chat, { t: "ev", ev });
+      if (["system", "assistant", "user", "result"].includes(String(ev.type))) {
+        send(chat, { t: "ev", ev });
+        if (ev.type !== "system") record(chat, { t: "ev", ev: shorten(ev) });
+        if (ev.type === "result" && chat.saveTimer) (clearTimeout(chat.saveTimer), saveChat(chat));
+      }
     }
   });
   child.stderr?.on("data", (d: Buffer) => (errTail = (errTail + d.toString("utf8")).slice(-2000)));
@@ -176,7 +243,14 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     allowAlways: new Set(),
     pending: new Map(),
     mcpConfig,
+    log: [],
+    title: "New chat",
+    created: Date.now(),
+    saveTimer: null,
   };
+  // Continuing a saved conversation: keep its history and title.
+  const prev = chat.sessionId ? readChat(chat.sessionId) : null;
+  if (prev) Object.assign(chat, { log: prev.items, title: prev.title, created: prev.created });
   chats.set(id, chat);
   send(chat, { t: "ready", mode: chat.mode, model: chat.model, effort: chat.effort });
 
@@ -192,6 +266,8 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
       if (!chat.child) start(chat);
       chat.busy = true;
       // Screenshots go to Claude as image blocks next to the text, exactly as the API expects them.
+      if (chat.title === "New chat") chat.title = (m.text.trim() || "Screenshot").replace(/\s+/g, " ").slice(0, 80);
+      record(chat, { t: "user", text: m.text.slice(0, 20000), images: images.length, ts: Date.now() });
       const content = images.length ? [...images, ...(m.text.trim() ? [{ type: "text", text: m.text }] : [])] : m.text;
       chat.child?.stdin?.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
     } else if (m.t === "approval" && typeof m.id === "string") {
@@ -215,6 +291,7 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     }
   });
   ws.on("close", () => {
+    if (chat.saveTimer) (clearTimeout(chat.saveTimer), saveChat(chat));
     for (const r of chat.pending.values()) r("deny");
     chat.child?.kill();
     chats.delete(id);
