@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -19,6 +20,7 @@ import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
 import { attachTerminal, AI_CLIS, terminalsAvailable } from "./terminal.js";
 import { connectConfigs } from "./connect.js";
+import { BASE_PATH } from "./engine.js";
 import {
   disableExtension, enableExtension, extCsp, extFile, installFromFolder, installFromGithub,
   listExtensions, PERMISSIONS, uninstallExtension,
@@ -53,6 +55,15 @@ const MIME: Record<string, string> = {
 export interface ServeOptions {
   port: number;
   dir: string;
+  /** The VS Code engine, once it is running (see engine.ts). */
+  engine?: () => { port: number; token: string } | null;
+}
+
+const SECURITY_HEADERS = ["Content-Security-Policy", "X-Frame-Options", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy"];
+/** Upstream cookies: drop ours, add the engine token. The browser never sees the token. */
+function engineCookie(raw: string | undefined, token: string): string {
+  const kept = String(raw ?? "").split(/;\s*/).filter((c) => c && !/^(reins_session|vscode-tkn)=/.test(c));
+  return [...kept, `vscode-tkn=${token}`].join("; ");
 }
 
 export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
@@ -84,6 +95,25 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       return true;
     }
     return false;
+  };
+
+  /** Proxies the VS Code engine, only for a signed-in session. */
+  const proxyEngine = (req: IncomingMessage, res: ServerResponse) => {
+    const eng = opts.engine?.();
+    if (!sessionOf(req)) {
+      res.writeHead(302, { Location: "/login.html" });
+      return res.end();
+    }
+    if (!eng) return send(res, 503, { error: "Reins Studio engine is not running. Start Reins with: reins serve" });
+    for (const hName of SECURITY_HEADERS) res.removeHeader(hName); // the workbench sets its own
+    const headers = { ...req.headers, cookie: engineCookie(req.headers.cookie, eng.token) };
+    const up = httpRequest({ host: "127.0.0.1", port: eng.port, method: req.method, path: req.url, headers }, (ur) => {
+      // A framing ban still applies: nobody may embed the studio.
+      res.writeHead(ur.statusCode ?? 502, { ...ur.headers, "x-frame-options": "SAMEORIGIN" });
+      ur.pipe(res);
+    });
+    up.on("error", () => (res.headersSent ? res.end() : send(res, 502, { error: "Engine unavailable" })));
+    req.pipe(up);
   };
 
   const handleMcp = async (req: IncomingMessage, res: ServerResponse) => {
@@ -237,6 +267,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       if (!isLocalRequest(req)) return send(res, 403, { error: "Forbidden host or origin" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/mcp") return await handleMcp(req, res);
+      if (url.pathname === BASE_PATH || url.pathname.startsWith(`${BASE_PATH}/`)) return proxyEngine(req, res);
       if (url.pathname.startsWith("/api/")) return await api(req, res, url);
       if (req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
       // Extension files run in an opaque-origin sandbox: no cookies, no network, no API.
@@ -251,11 +282,17 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         res.writeHead(200, { "Content-Type": MIME[extname(abs)] ?? "application/octet-stream" });
         return void createReadStream(abs).pipe(res);
       }
-      if (url.pathname === "/" || url.pathname === "/index.html") {
+      if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/lite") {
         if (!sessionOf(req)) {
           res.writeHead(302, { Location: "/login.html" });
           return res.end();
         }
+        // The full VS Code studio is the default once its engine runs; /lite keeps the light one.
+        if (url.pathname === "/" && opts.engine?.()) {
+          res.writeHead(302, { Location: `${BASE_PATH}/` });
+          return res.end();
+        }
+        if (url.pathname === "/lite") return serveStatic(req, res, "/index.html") || undefined;
       }
       if (serveStatic(req, res, url.pathname)) return;
       send(res, 404, { error: "Not found" });
@@ -269,6 +306,27 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const okOrigin = !!req.headers.origin && isLocalRequest(req);
+    if (url.pathname.startsWith(`${BASE_PATH}/`)) {
+      const eng = opts.engine?.();
+      if (!okOrigin || !sessionOf(req) || !eng) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        return socket.destroy();
+      }
+      const up = connect(eng.port, "127.0.0.1", () => {
+        const lines = [`${req.method} ${req.url} HTTP/1.1`];
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          if (req.rawHeaders[i].toLowerCase() !== "cookie") lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+        }
+        lines.push(`Cookie: ${engineCookie(req.headers.cookie, eng.token)}`);
+        up.write(lines.join("\r\n") + "\r\n\r\n");
+        if (head?.length) up.write(head);
+        socket.pipe(up).pipe(socket);
+      });
+      const close = () => (socket.destroy(), up.destroy());
+      up.on("error", close);
+      socket.on("error", close);
+      return;
+    }
     if (url.pathname !== "/ws/term" || !okOrigin || !sessionOf(req)) {
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();

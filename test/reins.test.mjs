@@ -337,3 +337,76 @@ test("extensions: manifests are validated, enabling needs every permission, file
   // The main page may frame its extensions and local previews, nothing may frame it.
   assert.match((await raw("/api/status")).headers.get("content-security-policy"), /frame-src 'self' http:\/\/localhost:\*/);
 });
+
+// ------------------------------------------------------------------ VS Code engine (proxy + branding)
+test("engine: proxy needs a session, injects the token server-side, hides our cookie; branding keeps it local", async () => {
+  const { WebSocketServer, WebSocket } = await import("ws");
+  const eng = await import("../dist/engine.js");
+  // A stand-in engine that reports what it received.
+  const token = "t0ken-" + Math.random().toString(36).slice(2);
+  const seen = [];
+  const fake = http.createServer((q, r) => {
+    seen.push(q.headers.cookie);
+    r.writeHead(200, { "Content-Type": "text/plain", "Content-Security-Policy": "default-src 'self'" });
+    r.end(`engine ok ${q.url}`);
+  });
+  const fws = new WebSocketServer({ server: fake });
+  fws.on("connection", (s, q) => s.send(`ws cookie=${q.headers.cookie}`));
+  const fport = await new Promise((res) => fake.listen(0, "127.0.0.1", () => res(fake.address().port)));
+  const p2 = await freePort();
+  const root = mkdtempSync(join(tmpdir(), "reins-eng-"));
+  let running = null;
+  await startHttp({ port: p2, dir: root, engine: () => running });
+  const get = (path, headers = {}) => fetch(`http://127.0.0.1:${p2}${path}`, { headers, redirect: "manual" });
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+
+  assert.equal((await get("/code/")).status, 302, "no session: sent to login");
+  assert.equal((await get("/code/", { Cookie: cookie })).status, 503, "engine not running yet");
+  running = { port: fport, token };
+  assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/code/", "root opens the VS Code studio");
+  assert.equal((await get("/lite", { Cookie: cookie })).status, 200, "light studio still available");
+  const r = await get("/code/x?y=1", { Cookie: `${cookie}; other=1` });
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), "engine ok /code/x?y=1");
+  assert.equal(seen.at(-1), `other=1; vscode-tkn=${token}`, "token added, Reins session removed");
+  assert.equal(r.headers.get("content-security-policy"), "default-src 'self'", "workbench keeps its own CSP");
+  assert.equal(r.headers.get("x-frame-options"), "SAMEORIGIN");
+
+  // WebSocket: refused without a session or origin; proxied with both.
+  const wsUrl = `ws://127.0.0.1:${p2}/code/socket`;
+  const refused = await new Promise((res) => {
+    const w = new WebSocket(wsUrl, { headers: { Origin: `http://127.0.0.1:${p2}` } });
+    w.on("error", () => res(true));
+    w.on("open", () => res(false));
+  });
+  assert.ok(refused, "no session: refused");
+  const msg = await new Promise((res, rej) => {
+    const w = new WebSocket(wsUrl, { headers: { Origin: `http://127.0.0.1:${p2}`, Cookie: cookie } });
+    w.on("message", (d) => (res(String(d)), w.close()));
+    w.on("error", rej);
+  });
+  assert.equal(msg, `ws cookie=vscode-tkn=${token}`);
+
+  // Branding: names, telemetry and remote services off, glass stylesheet linked.
+  const fakeDir = mkdtempSync(join(tmpdir(), "reins-brand-"));
+  mkdirSync(join(fakeDir, "out", "vs", "code", "browser", "workbench"), { recursive: true });
+  mkdirSync(join(fakeDir, "resources", "server"), { recursive: true });
+  writeFileSync(join(fakeDir, "product.json"), JSON.stringify({ nameShort: "VSCodium", webviewContentExternalBaseUrlTemplate: "https://{{uuid}}.vscode-cdn.net/x", voiceWsUrl: "wss://x", updateUrl: "https://x" }));
+  writeFileSync(join(fakeDir, "resources", "server", "manifest.json"), JSON.stringify({ name: "VSCodium" }));
+  writeFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"),
+    '<meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">');
+  eng.brandEngine(fakeDir);
+  eng.brandEngine(fakeDir); // idempotent
+  const { readFileSync } = await import("node:fs");
+  const prod = JSON.parse(readFileSync(join(fakeDir, "product.json"), "utf8"));
+  assert.equal(prod.nameShort, "Reins Studio");
+  assert.equal(prod.enableTelemetry, false);
+  assert.equal(prod.webviewContentExternalBaseUrlTemplate, undefined);
+  assert.equal(prod.voiceWsUrl, undefined);
+  assert.equal(prod.updateUrl, undefined);
+  const html = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"), "utf8");
+  assert.equal(html.match(/reins-glass\.css/g).length, 1);
+  assert.ok(readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-glass.css"), "utf8").includes("backdrop-filter"));
+  assert.match(eng.enginePlatform(), /^(win32|darwin|linux)-(x64|arm64)$/);
+  fake.close();
+});

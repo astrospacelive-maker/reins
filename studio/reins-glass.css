@@ -1,0 +1,94 @@
+/* Reins glass layer for the VS Code workbench.
+   Keeps every theme's own colours but lets a soft tinted wallpaper show through
+   frosted panels. Only colour, blur and corners change: never sizes, because the
+   workbench lays itself out in JavaScript. Turn it off with the setting
+   "reins.glass": false (adds .reins-no-glass), or pick a High Contrast theme. */
+
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) {
+  --reins-wall-1: rgba(116, 87, 255, 0.30);
+  --reins-wall-2: rgba(157, 119, 243, 0.22);
+  --reins-wall-3: rgba(242, 153, 74, 0.22);
+  --reins-wall-4: rgba(90, 170, 255, 0.20);
+  --reins-glass: 62%;
+  --reins-glass-strong: 78%;
+  --reins-blur: saturate(170%) blur(26px);
+  background-color: var(--vscode-editor-background) !important;
+  background-image:
+    radial-gradient(70vmax 60vmax at 0% 0%, var(--reins-wall-1), transparent 62%),
+    radial-gradient(60vmax 55vmax at 100% 8%, var(--reins-wall-2), transparent 62%),
+    radial-gradient(70vmax 60vmax at 88% 100%, var(--reins-wall-3), transparent 62%),
+    radial-gradient(60vmax 50vmax at 8% 100%, var(--reins-wall-4), transparent 62%) !important;
+}
+.monaco-workbench.vs-dark:not(.reins-no-glass) {
+  --reins-wall-1: rgba(77, 44, 252, 0.30);
+  --reins-wall-2: rgba(157, 119, 243, 0.16);
+  --reins-wall-3: rgba(215, 114, 55, 0.16);
+  --reins-wall-4: rgba(40, 90, 200, 0.16);
+}
+
+/* Frosted parts */
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.titlebar,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.activitybar,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.sidebar,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.auxiliarybar,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.panel,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.statusbar {
+  backdrop-filter: var(--reins-blur);
+  -webkit-backdrop-filter: var(--reins-blur);
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.titlebar { background-color: color-mix(in srgb, var(--vscode-titleBar-activeBackground) var(--reins-glass), transparent) !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.activitybar { background-color: color-mix(in srgb, var(--vscode-activityBar-background) var(--reins-glass), transparent) !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.sidebar { background-color: color-mix(in srgb, var(--vscode-sideBar-background) var(--reins-glass), transparent) !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.auxiliarybar { background-color: color-mix(in srgb, var(--vscode-sideBar-background) var(--reins-glass), transparent) !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.panel { background-color: color-mix(in srgb, var(--vscode-panel-background) var(--reins-glass-strong), transparent) !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.statusbar { background-color: color-mix(in srgb, var(--vscode-statusBar-background) var(--reins-glass-strong), transparent) !important; }
+
+/* Editor surfaces: translucent so the wallpaper glows through the code area */
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor > .content,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .editor-group-container,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .monaco-editor,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .monaco-editor .margin,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .monaco-editor-background,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .editor-group-watermark,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .welcomePageContainer {
+  background-color: color-mix(in srgb, var(--vscode-editor-background) 70%, transparent) !important;
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .title,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .tabs-container {
+  background-color: color-mix(in srgb, var(--vscode-editorGroupHeader-tabsBackground) 55%, transparent) !important;
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .tab:not(.active) {
+  background-color: transparent !important;
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .tab.active {
+  border-radius: 9px 9px 0 0;
+}
+
+/* Floating surfaces: menus, quick input, hovers, notifications, dialogs */
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .quick-input-widget,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-menu .monaco-action-bar.vertical,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .notifications-toasts .notification-toast,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .notifications-center,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-dialog-box,
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-hover {
+  border-radius: 14px !important;
+  backdrop-filter: var(--reins-blur);
+  -webkit-backdrop-filter: var(--reins-blur);
+  box-shadow: 0 18px 50px rgba(20, 16, 60, 0.22), 0 2px 6px rgba(20, 16, 60, 0.1) !important;
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .quick-input-widget {
+  background-color: color-mix(in srgb, var(--vscode-quickInput-background) 80%, transparent) !important;
+  overflow: hidden;
+}
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .quick-input-list .monaco-list-row { border-radius: 8px; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-menu .monaco-action-bar.vertical { padding: 4px 0; }
+
+/* Softer controls */
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-button { border-radius: 999px !important; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-inputbox { border-radius: 9px; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.activitybar .action-item .action-label { border-radius: 11px; }
+.monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .monaco-list-row { border-radius: 7px; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .monaco-workbench .part, .monaco-workbench .quick-input-widget { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}

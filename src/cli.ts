@@ -7,7 +7,9 @@ import QRCode from "qrcode";
 const HELP = `Reins: keep AI assistants efficient, on task, and honest.
 
 Usage
-  reins serve [--port 7777] [--dir <folder>] [--no-open]   Start Studio + MCP over HTTP
+  reins serve [--port 7777] [--dir <folder>] [--no-open] [--lite]
+                                                           Start Reins Studio (VS Code engine) + MCP;
+                                                           --lite skips the engine (light studio only)
   reins stdio                                              MCP over stdio (for AI clients)
   reins 2fa                                                Set up or reset authenticator 2FA
   reins token [--rotate]                                   Show (or rotate) the MCP API token
@@ -59,9 +61,20 @@ async function main(): Promise<void> {
       const { startHttp } = await import("./http.js");
       const port = Number(flag("port", process.env.REINS_PORT ?? "7777"));
       const dir = resolve(flag("dir", process.cwd())!);
-      const { url } = await startHttp({ port, dir });
-      console.log(`Reins Studio: ${url}   (workspace: ${dir})`);
+      // The full studio runs on the open-source VS Code engine; --lite keeps only the light studio.
+      let engine: { port: number; token: string } | null = null;
+      const { url } = await startHttp({ port, dir, engine: () => engine });
+      console.log(`Reins: ${url}   (workspace: ${dir})`);
       console.log(`MCP endpoint: ${url}/mcp   (Bearer token: reins token)`);
+      if (!process.argv.includes("--lite")) {
+        const { startEngine } = await import("./engine.js");
+        try {
+          engine = await startEngine(dir, (s) => console.log(s));
+          console.log(`Reins Studio (VS Code engine): ${url}/code/`);
+        } catch (e) {
+          console.error(`Reins Studio engine could not start: ${(e as Error).message}\nThe light studio is still available at ${url}/lite`);
+        }
+      }
       if (!process.argv.includes("--no-open")) openBrowser(url);
       break;
     }
