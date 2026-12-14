@@ -425,6 +425,11 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   mkdirSync(join(fakeDir, "resources", "server"), { recursive: true });
   writeFileSync(join(fakeDir, "product.json"), JSON.stringify({ nameShort: "VSCodium", webviewContentExternalBaseUrlTemplate: "https://{{uuid}}.vscode-cdn.net/x", voiceWsUrl: "wss://x", updateUrl: "https://x", builtInExtensionsEnabledWithAutoUpdates: ["GitHub.copilot-chat"] }));
   writeFileSync(join(fakeDir, "resources", "server", "manifest.json"), JSON.stringify({ name: "VSCodium" }));
+  // The workbench's own logo rules and files, as VSCodium ships them.
+  mkdirSync(join(fakeDir, "out", "media"), { recursive: true });
+  for (const f of ["code-icon.svg", "letterpress-dark.svg", "letterpress-light.svg"]) writeFileSync(join(fakeDir, "out", "media", f), "<svg>vscodium</svg>");
+  writeFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.css"),
+    '.a{color:red}.monaco-workbench .part.titlebar .window-appicon:not(.codicon){background-image:url("../../../../media/code-icon.svg");background-size:16px}.monaco-workbench.vs-dark .letterpress{background-image:url("../../../../media/letterpress-dark.svg")}');
   writeFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"),
     '<html><head><meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">\n</head><body></body></html>');
   // The webview host page: its host check also accepts the loopback names, and its CSP hash follows.
@@ -455,8 +460,24 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   // The Reins mark replaces VSCodium's in the title bar and the empty-editor watermark.
   const html = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"), "utf8");
   assert.equal(html.match(/reins-glass\.css/g).length, 1);
+  // Reins files are linked with the look's id, so a browser that kept old copies gets new ones.
+  const v = eng.brandId();
+  assert.match(v, /^[a-f0-9]{16}$/);
+  for (const f of ["reins-glass.css", "reins-brand.css", "reins-bar.css", "reins-bar.js"]) assert.equal(html.split(`${f}?v=${v}"`).length, 2, `${f} linked once with ?v=`);
+  // The Reins mark replaces VSCodium's, under new names, through the workbench's own selectors.
+  const wb = (f) => readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", f), "utf8");
+  const brandCss = wb("reins-brand.css");
+  assert.ok(brandCss.includes('.monaco-workbench .part.titlebar .window-appicon:not(.codicon){background-image:url("reins-mark.svg")}'));
+  assert.ok(brandCss.includes('.monaco-workbench.vs-dark .letterpress{background-image:url("reins-letterpress-dark.svg")}'));
+  assert.ok(!brandCss.includes(".a{"), "only logo rules");
+  assert.match(wb("reins-mark.svg"), /data:image\/png;base64,/);
+  assert.match(readFileSync(join(fakeDir, "out", "media", "code-icon.svg"), "utf8"), /data:image\/png;base64,/);
+  assert.doesNotMatch(wb("reins-letterpress-dark.svg"), /vscodium/);
+  const { BRANDED_FILE } = eng;
+  assert.ok(BRANDED_FILE.test("/code/stable-x/static/out/media/code-icon.svg") && BRANDED_FILE.test("/code/stable-x/static/out/vs/code/browser/workbench/reins-bar.js"));
+  assert.ok(!BRANDED_FILE.test("/code/stable-x/static/out/vs/code/browser/workbench/workbench.js"), "the engine's own code stays cached");
   // The Reins bar (speed, Socials, profile) is loaded once, from the workbench's own folder.
-  assert.equal(html.match(/<script defer src="\{\{WORKBENCH_WEB_BASE_URL\}\}\/out\/vs\/code\/browser\/workbench\/reins-bar\.js"><\/script>/g).length, 1);
+  assert.equal(html.match(/<script defer src="\{\{WORKBENCH_WEB_BASE_URL\}\}\/out\/vs\/code\/browser\/workbench\/reins-bar\.js\?v=[a-f0-9]{16}"><\/script>/g).length, 1);
   assert.ok(html.indexOf("reins-bar.js") < html.indexOf("</head>"));
   const barJs = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-bar.js"), "utf8");
   new Function(barJs); // parses

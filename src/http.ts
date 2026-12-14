@@ -28,7 +28,7 @@ import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
 import { attachTerminal, AI_CLIS, cliStatus, terminalsAvailable } from "./terminal.js";
 import { connectConfigs } from "./connect.js";
-import { BASE_PATH, WEBVIEW_PRE } from "./engine.js";
+import { BASE_PATH, BRANDED_FILE, WEBVIEW_PRE } from "./engine.js";
 import {
   disableExtension, enableExtension, extCsp, extFile, installFromFolder, installFromGithub,
   listExtensions, PERMISSIONS, uninstallExtension,
@@ -149,7 +149,8 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
     const up = httpRequest({ host: "127.0.0.1", port: eng.port, method: req.method, path: req.url, headers }, (ur) => {
       // A framing ban still applies: nobody may embed the studio.
       if (!isPage || !String(ur.headers["content-type"] ?? "").startsWith("text/html")) {
-        res.writeHead(ur.statusCode ?? 502, { ...ur.headers, "x-frame-options": "SAMEORIGIN" });
+        const fresh = BRANDED_FILE.test(pathOnly) ? { "cache-control": "no-cache" } : {};
+        res.writeHead(ur.statusCode ?? 502, { ...ur.headers, ...fresh, "x-frame-options": "SAMEORIGIN" });
         return void ur.pipe(res);
       }
       const parts: Buffer[] = [];
@@ -161,6 +162,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         const csp = h["content-security-policy"];
         if (wvo && typeof csp === "string") h["content-security-policy"] = csp.replace("frame-src 'self'", `frame-src 'self' ${wvo}`);
         delete h["transfer-encoding"];
+        h["cache-control"] = "no-store"; // it names this Reins look's files (?v=...)
         res.writeHead(ur.statusCode ?? 200, h);
         res.end(html);
       });
