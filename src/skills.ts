@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOME } from "./db.js";
+import { scanText, type Finding } from "./scanner.js";
 
 /** Built-in skills ship in <package>/skills; user skills live in ~/.reins/skills. */
 export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,6 +17,8 @@ export interface Skill {
   triggers: string[];
   body: string;
   source: "builtin" | "user";
+  /** User skills are scanned when loaded; a blocked one is never given to an AI. */
+  risk?: { verdict: "ok" | "warn" | "block"; findings: Finding[] };
 }
 
 function parse(file: string, source: Skill["source"]): Skill | null {
@@ -45,7 +48,14 @@ function loadDir(dir: string, source: Skill["source"]): Skill[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => f.endsWith(".md"))
-    .map((f) => parse(join(dir, f), source))
+    .map((f) => {
+      const s = parse(join(dir, f), source);
+      if (s && source === "user") {
+        const findings = scanText(readFileSync(join(dir, f), "utf8"), f);
+        s.risk = { verdict: findings.some((x) => x.severity === "high") ? "block" : findings.some((x) => x.severity === "medium") ? "warn" : "ok", findings };
+      }
+      return s;
+    })
     .filter((s): s is Skill => s !== null);
 }
 

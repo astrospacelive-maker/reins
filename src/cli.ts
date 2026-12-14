@@ -16,6 +16,8 @@ Usage
   reins setup                                              Print setup for Claude, Cursor, VS Code, Codex...
   reins refine "<text>"                                    Refine a request in the terminal
   reins stats                                              Tokens and money saved
+  reins scan <file|folder>                                 Safety-scan skills, extensions or any text
+  reins map [folder]                                       Compact code map an AI can read instead of files
   reins hook prompt|pretool                                Claude Code hook handlers
 `;
 
@@ -108,6 +110,27 @@ async function main(): Promise<void> {
       console.log(r.brief);
       console.log(`\nclarity ${r.clarity}/100 · tokens ${r.tokensBefore} → ${r.tokensAfter}`);
       for (const t of r.tips) console.log(`tip: ${t}`);
+      break;
+    }
+    case "scan": {
+      const target = process.argv[3];
+      if (!target) throw new Error("Usage: reins scan <file|folder>");
+      const { readdirSync, readFileSync, statSync } = await import("node:fs");
+      const { join, relative } = await import("node:path");
+      const { scanFiles } = await import("./scanner.js");
+      const files: { path: string; text: string }[] = [];
+      const walk = (p: string) => {
+        if (statSync(p).isDirectory()) {
+          for (const n of readdirSync(p)) if (!n.startsWith(".") && n !== "node_modules" && n !== "dist") walk(join(p, n));
+        } else if (/\.(md|txt|json|m?js|cjs|ts|html?|css|svg|py|sh|ps1|ya?ml)$/i.test(p) && statSync(p).size < 2_000_000) {
+          files.push({ path: relative(process.cwd(), p) || p, text: readFileSync(p, "utf8") });
+        }
+      };
+      walk(target);
+      const r = scanFiles(files);
+      for (const f of r.findings) console.log(`${f.severity.toUpperCase().padEnd(6)} ${f.file}:${f.line}  ${f.why}\n       ${f.text}`);
+      console.log(`\n${r.verdict === "ok" ? "OK" : r.verdict === "warn" ? "WARN" : "BLOCK"}: ${r.findings.length} finding(s) in ${r.files} file(s)`);
+      if (r.verdict === "block") process.exitCode = 1;
       break;
     }
     case "stats": {

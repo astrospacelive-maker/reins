@@ -8,6 +8,7 @@ import { WebSocketServer } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
+import { scanFiles, summary as scanSummary } from "./scanner.js";
 import { attachChat, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
@@ -193,7 +194,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       });
       return send(res, 200, r);
     }
-    if (p === "/api/skills") return send(res, 200, allSkills());
+    if (p === "/api/skills" && m === "GET") return send(res, 200, allSkills());
     if (p.startsWith("/api/skills/") && m === "GET") {
       const s = getSkill(p.slice(12));
       return s ? send(res, 200, s) : send(res, 404, { error: "Not found" });
@@ -203,8 +204,14 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       if (!/^[a-z0-9-]{2,40}$/.test(String(id))) return send(res, 400, { error: "id: 2-40 chars, a-z 0-9 -" });
       const clean = (s: unknown) => String(s ?? "").replace(/[\r\n]+/g, " ").slice(0, 300);
       const md = `---\nid: ${id}\ntitle: ${clean(title)}\nsummary: ${clean(summary)}\ntriggers: ${clean(triggers)}\n---\n${String(body ?? "").slice(0, 50_000)}\n`;
+      const scan = scanFiles([{ path: `${id}.md`, text: md }]);
+      if (scan.verdict === "block") return send(res, 400, { error: `Not saved: the safety scan found a risk. ${scanSummary(scan)}`, scan });
       writeFileSync(join(USER_SKILLS_DIR, `${id}.md`), md, "utf8");
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, scan });
+    }
+    if (p === "/api/scan" && m === "POST") {
+      const b = (await readJson(req, 2_000_000)) as { text?: string; name?: string };
+      return send(res, 200, scanFiles([{ path: String(b.name || "content.md").slice(0, 200), text: String(b.text ?? "") }]));
     }
     if (p === "/api/tasks" && m === "POST") {
       const a = (await readJson(req)) as { goal?: string; plan?: string; scope?: string[]; forbidden?: string[]; maxSteps?: number };

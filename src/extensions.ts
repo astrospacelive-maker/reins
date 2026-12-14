@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { HOME } from "./db.js";
 import { PKG_ROOT } from "./skills.js";
+import { scanFiles, summary, type ScanReport } from "./scanner.js";
 
 export const BUILTIN_EXT_DIR = join(PKG_ROOT, "extensions");
 export const USER_EXT_DIR = join(HOME, "extensions");
@@ -34,6 +35,7 @@ export interface ExtInfo extends ExtManifest {
   enabled: boolean;
   granted: string[];
   readme: string;
+  scan?: ScanReport;
 }
 
 const ALLOWED_FILES = new Set([".html", ".js", ".css", ".json", ".md", ".svg", ".png", ".txt", ".woff2"]);
@@ -79,7 +81,7 @@ export function parseManifest(raw: unknown): ExtManifest {
   };
 }
 
-type State = Record<string, { enabled: boolean; granted: string[] }>;
+type State = Record<string, { enabled: boolean; granted: string[]; scan?: ScanReport }>;
 const readState = (): State => {
   try {
     return JSON.parse(readFileSync(STATE_FILE, "utf8")) as State;
@@ -111,6 +113,7 @@ function load(dir: string, builtin: boolean, state: State): ExtInfo | null {
       // A grant never covers a permission the manifest added later.
       granted: st.granted.filter((p) => man.permissions.includes(p)),
       readme: existsSync(readmePath) ? readFileSync(readmePath, "utf8").slice(0, 50_000) : "",
+      scan: st.scan,
     };
   } catch {
     return null;
@@ -138,14 +141,14 @@ export function enableExtension(id: string, grant: string[]): ExtInfo {
   const missing = e.permissions.filter((p) => !grant.includes(p));
   if (missing.length) throw new Error(`Grant these permissions to enable it: ${missing.join(", ")}`);
   const s = readState();
-  s[id] = { enabled: true, granted: [...e.permissions] };
+  s[id] = { ...s[id], enabled: true, granted: [...e.permissions] };
   writeState(s);
   return { ...e, enabled: true, granted: [...e.permissions] };
 }
 
 export function disableExtension(id: string): void {
   const s = readState();
-  s[id] = { enabled: false, granted: [] };
+  s[id] = { ...s[id], enabled: false, granted: [] };
   writeState(s);
 }
 
@@ -172,6 +175,19 @@ function checkFiles(files: { path: string; size: number }[]) {
   if (total > MAX_TOTAL) throw new Error("Extension too large (max 10 MB)");
 }
 
+const TEXT_FILES = new Set([".html", ".js", ".css", ".json", ".md", ".svg", ".txt"]);
+/** Every text file is scanned before install; a high-risk finding stops it. */
+function scanOrRefuse(texts: { path: string; text: string }[]): ScanReport {
+  const r = scanFiles(texts.filter((t) => TEXT_FILES.has(extname(t.path).toLowerCase())));
+  if (r.verdict === "block") throw Object.assign(new Error(`Refused by the Reins safety scan. ${summary(r)}`), { scan: r });
+  return r;
+}
+function saveScan(id: string, scan: ScanReport) {
+  const s = readState();
+  s[id] = { enabled: false, granted: [], scan };
+  writeState(s);
+}
+
 /** Installs from a folder on this computer. Installed extensions start disabled. */
 export function installFromFolder(src: string): ExtInfo {
   const root = resolve(src);
@@ -191,6 +207,7 @@ export function installFromFolder(src: string): ExtInfo {
   };
   walk(root);
   checkFiles(files);
+  const scan = scanOrRefuse(files.map((f) => ({ path: f.path, text: TEXT_FILES.has(extname(f.path).toLowerCase()) ? readFileSync(join(root, f.path), "utf8") : "" })));
   const dest = join(USER_EXT_DIR, man.id);
   rmSync(dest, { recursive: true, force: true });
   for (const f of files) {
@@ -198,7 +215,7 @@ export function installFromFolder(src: string): ExtInfo {
     mkdirSync(dirname(to), { recursive: true });
     cpSync(join(root, f.path), to);
   }
-  disableExtension(man.id);
+  saveScan(man.id, scan);
   return listExtensions().find((x) => x.id === man.id)!;
 }
 
@@ -248,6 +265,7 @@ export async function installFromGithub(url: string): Promise<ExtInfo> {
   const blobs: [string, Buffer][] = [];
   for (const f of files) blobs.push([f.path, await getLimited(raw(f.path), MAX_FILE)]);
   checkFiles(blobs.map(([path, b]) => ({ path, size: b.length })));
+  const scan = scanOrRefuse(blobs.map(([path, b]) => ({ path, text: b.toString("utf8") })));
   const dest = join(USER_EXT_DIR, man.id);
   rmSync(dest, { recursive: true, force: true });
   for (const [p, b] of blobs) {
@@ -255,7 +273,7 @@ export async function installFromGithub(url: string): Promise<ExtInfo> {
     mkdirSync(dirname(to), { recursive: true });
     writeFileSync(to, b);
   }
-  disableExtension(man.id);
+  saveScan(man.id, scan);
   return listExtensions().find((x) => x.id === man.id)!;
 }
 

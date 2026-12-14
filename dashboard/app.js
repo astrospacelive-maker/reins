@@ -556,6 +556,7 @@ SIDE.skills = async () => {
     g.replaceChildren(...hits.map((x) =>
       h("div", { class: "row click", tabindex: "0", onclick: () => openSkill(x), onkeydown: (e) => e.key === "Enter" && openSkill(x) },
         h("div", { class: "grow" }, h("div", { class: "title" }, mark(x.title, words)), h("div", { class: "sub" }, mark(x.summary, words))),
+        x.risk && x.risk.verdict !== "ok" ? h("span", { class: `tag ${x.risk.verdict === "block" ? "bad" : "warn"}`, title: x.risk.findings[0]?.why }, x.risk.verdict === "block" ? "blocked" : "check") : "",
         h("span", { class: `tag ${x.source === "user" ? "info" : ""}` }, x.id))));
     if (!hits.length) g.append(h("div", { class: "row" }, h("div", { class: "grow small muted" }, "No skill matches. Try another word, or make one with the + button.")));
   };
@@ -948,19 +949,20 @@ function openSkillEditor() {
     const summary = h("input", { class: "input", placeholder: "One line summary" });
     const triggers = h("input", { class: "input", placeholder: "comma, separated, words that select this skill" });
     const body = h("textarea", { class: "textarea", rows: 14, placeholder: "# Checklist\n- step one\n- step two" });
+    const report = h("div");
     page.append(
       h("h1", {}, "New skill"),
       h("p", { class: "lead" }, "A skill is a checklist the AI loads before it works in a domain. It is saved on this computer in ~/.reins/skills."),
       h("div", { style: "max-width:720px" }, f("Id", id), f("Title", title), f("Summary", summary), f("Trigger words", triggers), f("Body (Markdown)", body),
         h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: async () => {
-          try {
-            await api("/api/skills", { id: id.value.trim(), title: title.value, summary: summary.value, triggers: triggers.value, body: body.value });
-            toast("Skill saved");
-            showView("skills");
-          } catch (e) {
-            toast(e.message, true);
-          }
-        } }, iconEl("save"), "Save skill"))),
+          report.replaceChildren();
+          const r = await fetch("/api/skills", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id.value.trim(), title: title.value, summary: summary.value, triggers: triggers.value, body: body.value }) });
+          const j = await r.json().catch(() => ({}));
+          if (j.scan && j.scan.verdict !== "ok") report.append(scanReportEl(j.scan));
+          if (!r.ok) return toast(j.scan ? "Not saved: the safety scan found a risk" : j.error || `HTTP ${r.status}`, true);
+          toast(j.scan?.verdict === "warn" ? "Saved, with warnings below" : "Skill saved");
+          if (j.scan?.verdict !== "warn") showView("skills");
+        } }, iconEl("save"), "Save skill")), report),
     );
   });
 }
@@ -2306,6 +2308,15 @@ function extRow(e) {
     e.enabled ? h("span", { class: "tag ok" }, "On") : h("span", { class: "tag" }, e.builtin ? "Built-in" : "Installed"));
 }
 
+/** The safety scan's findings, worst first, in plain words. */
+function scanReportEl(scan) {
+  const label = { ok: "Safety scan: nothing found", warn: "Safety scan: check these before you trust it", block: "Safety scan: blocked" }[scan.verdict];
+  return h("div", { class: `scan-report ${scan.verdict}` },
+    h("div", { class: "scan-head" }, iconEl("shield"), h("b", {}, label), h("span", { class: "muted small" }, `${scan.findings.length} finding${scan.findings.length === 1 ? "" : "s"}`)),
+    ...scan.findings.slice(0, 30).map((f) => h("div", { class: `scan-row ${f.severity}` },
+      h("span", { class: "sev" }, f.severity), h("div", { class: "grow" }, h("div", {}, f.why), h("code", {}, `${f.file}:${f.line}  ${f.text}`)))));
+}
+
 function openExtDetails(id) {
   openPage(`x:${id}`, X.list.find((e) => e.id === id)?.name || id, (page) => {
     const e = X.list.find((x) => x.id === id);
@@ -2329,6 +2340,7 @@ function openExtDetails(id) {
           h("div", {}, h("h1", {}, e.name), h("p", { class: "lead", style: "margin:0" }, e.description),
             h("div", { class: "small muted", style: "margin-top:6px" }, `${e.author || "Unknown author"} · v${e.version} · ${e.builtin ? "built-in" : "installed by you"}${e.enabled ? " · enabled" : ""}`))),
         btns,
+        e.scan ? scanReportEl(e.scan) : null,
         h("h2", {}, "Permissions"),
         perms,
         e.commands.length ? h("h2", {}, "Commands") : null,

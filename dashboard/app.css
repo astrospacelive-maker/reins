@@ -938,3 +938,17 @@ mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inh
 .layout-toggles { display: flex; gap: 0; margin: 0 4px; }
 .layout-toggles .icon-btn { width: 28px; height: 28px; color: var(--text-3); }
 .layout-toggles .icon-btn.on { color: var(--text); }
+
+/* ---------- safety scan ---------- */
+.scan-report { max-width: 720px; margin: 12px 0; padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--glass-soft); }
+.scan-report.block { border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.scan-report.warn { border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+.scan-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.scan-head svg { width: 15px; height: 15px; }
+.scan-report.block .scan-head svg { color: var(--red); } .scan-report.warn .scan-head svg { color: var(--amber); } .scan-report.ok .scan-head svg { color: var(--green); }
+.scan-row { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+.scan-row code { display: block; margin-top: 2px; font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+.scan-row .sev { flex: none; width: 56px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding-top: 1px; }
+.scan-row.high .sev { color: var(--red); } .scan-row.medium .sev { color: var(--amber); } .scan-row.low .sev { color: var(--text-3); }
+.tag.bad { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.tag.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
