@@ -19,6 +19,10 @@ import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
 import { attachTerminal, AI_CLIS, terminalsAvailable } from "./terminal.js";
 import { connectConfigs } from "./connect.js";
+import {
+  disableExtension, enableExtension, extCsp, extFile, installFromFolder, installFromGithub,
+  listExtensions, PERMISSIONS, uninstallExtension,
+} from "./extensions.js";
 
 const require = createRequire(import.meta.url);
 /** Folder of an installed package, even when its "exports" hide package.json. */
@@ -42,6 +46,8 @@ const MIME: Record<string, string> = {
   ".ttf": "font/ttf",
   ".woff2": "font/woff2",
   ".map": "application/json",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export interface ServeOptions {
@@ -119,8 +125,8 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
 
     const sid = sessionOf(req);
     if (!sid) return send(res, 401, { error: "Sign in required" });
-    // State-changing requests must come from our own page.
-    if (m !== "GET" && !req.headers.origin) return send(res, 403, { error: "Origin required" });
+    // State-changing requests must come from our own page (not a sandboxed frame, whose origin is "null").
+    if (m !== "GET" && (!req.headers.origin || req.headers.origin === "null")) return send(res, 403, { error: "Origin required" });
 
     if (p === "/api/logout" && m === "POST") {
       endSession(sid);
@@ -201,6 +207,23 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       const port = Number(req.headers.host?.split(":")[1] ?? opts.port);
       return send(res, 200, connectConfigs(port, apiToken()));
     }
+    if (p === "/api/ext" && m === "GET") return send(res, 200, { extensions: listExtensions(), permissions: PERMISSIONS });
+    if (p === "/api/ext/install" && m === "POST") {
+      const b = (await readJson(req, 10_000)) as { github?: string; folder?: string };
+      const e = b.github ? await installFromGithub(String(b.github)) : b.folder ? installFromFolder(String(b.folder)) : null;
+      if (!e) return send(res, 400, { error: "github or folder required" });
+      logEvent({ kind: "ext-install", source: "dashboard", detail: { id: e.id, from: b.github ? "github" : "folder" } });
+      return send(res, 200, e);
+    }
+    const em = p.match(/^\/api\/ext\/([a-z0-9-]{2,40})\/(enable|disable|uninstall)$/);
+    if (em && m === "POST") {
+      if (em[2] === "enable") {
+        const { grant } = (await readJson(req, 10_000)) as { grant?: string[] };
+        return send(res, 200, enableExtension(em[1], Array.isArray(grant) ? grant.map(String) : []));
+      }
+      em[2] === "disable" ? disableExtension(em[1]) : uninstallExtension(em[1]);
+      return send(res, 200, { ok: true });
+    }
     if (p === "/api/token/rotate" && m === "POST") {
       rotateApiToken();
       return send(res, 200, { ok: true });
@@ -216,6 +239,18 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       if (url.pathname === "/mcp") return await handleMcp(req, res);
       if (url.pathname.startsWith("/api/")) return await api(req, res, url);
       if (req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
+      // Extension files run in an opaque-origin sandbox: no cookies, no network, no API.
+      const xm = url.pathname.match(/^\/ext\/([a-z0-9-]{2,40})\/(.+)$/);
+      if (xm) {
+        const abs = extFile(xm[1], decodeURIComponent(xm[2]));
+        if (!abs) return send(res, 404, { error: "Not found" });
+        res.setHeader("Content-Security-Policy", extCsp(req.headers.host ?? ""));
+        res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        // The sandboxed frame has an opaque origin, so its own files are "cross-origin" to it.
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        res.writeHead(200, { "Content-Type": MIME[extname(abs)] ?? "application/octet-stream" });
+        return void createReadStream(abs).pipe(res);
+      }
       if (url.pathname === "/" || url.pathname === "/index.html") {
         if (!sessionOf(req)) {
           res.writeHead(302, { Location: "/login.html" });

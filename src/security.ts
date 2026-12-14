@@ -239,6 +239,8 @@ export function securityHeaders(res: ServerResponse): void {
       "font-src 'self' data:",
       "worker-src 'self' blob:",
       "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
+      // Extensions (sandboxed, same server) and the Preview tab (local dev servers and https sites).
+      "frame-src 'self' http://localhost:* http://127.0.0.1:* https:",
       "frame-ancestors 'none'",
       "base-uri 'none'",
       "form-action 'self'",

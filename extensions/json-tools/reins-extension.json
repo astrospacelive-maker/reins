@@ -1,0 +1,23 @@
+{
+  "id": "json-tools",
+  "name": "JSON Tools",
+  "version": "1.0.0",
+  "description": "Format, minify and check the JSON open in the editor.",
+  "permissions": [
+    "editor.read",
+    "editor.write"
+  ],
+  "commands": [
+    {
+      "id": "format",
+      "title": "Format JSON"
+    },
+    {
+      "id": "minify",
+      "title": "Minify JSON"
+    }
+  ],
+  "main": "index.html",
+  "icon": "icon.svg",
+  "author": "Reins"
+}

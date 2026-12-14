@@ -1,0 +1,11 @@
+{
+  "id": "regex-lab",
+  "name": "Regex Lab",
+  "version": "1.0.0",
+  "description": "Try a regular expression against sample text and see every match.",
+  "permissions": [],
+  "commands": [],
+  "main": "index.html",
+  "icon": "icon.svg",
+  "author": "Reins"
+}

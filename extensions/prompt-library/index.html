@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><link rel="stylesheet" href="style.css" /></head>
+<body>
+<h1>Prompt Library</h1><p class="sub">Click a template: it goes into the AI composer, where you fill the blanks and press Send.</p>
+<input id="q" placeholder="Search templates" style="margin-bottom:12px" />
+<div id="list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px"></div>
+<style>.tpl{cursor:pointer;transition:transform .18s}.tpl:hover{transform:translateY(-2px)}.tpl b{display:block;margin-bottom:4px}.tpl span{color:var(--text-2);font-size:12px}</style>
+<script src="reins.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

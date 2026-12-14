@@ -82,6 +82,8 @@ const ICONS = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   at: '<circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8"/>',
+  blocks: '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/><path d="m15.5 3.5 4 4-4 4-4-4z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/>',
   eraser: '<path d="m7 21-4-4 11-11 7 7-8 8z"/><path d="M11 21h9M9 11l6 6"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -109,7 +111,9 @@ function applyTheme() {
   $("#themeBtn").innerHTML = icon(dark ? "sun" : "moon");
   if (window.monaco) monaco.editor.setTheme(dark ? "reins-dark" : "reins-light");
   [...S.terms, ...D.sessions].forEach((t) => (t.xterm.options.theme = termTheme()));
+  if (typeof notifyTheme === "function") notifyTheme();
 }
+$("#helpBtn").addEventListener("click", () => startTour(0));
 $("#themeBtn").addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme === "dark";
   localStorage.setItem("reins.theme", dark ? "light" : "dark");
@@ -130,6 +134,7 @@ const VIEWS = [
   { id: "supervisor", title: "Supervisor", icon: "shield" },
   { id: "savings", title: "Savings", icon: "leaf" },
   { id: "connect", title: "Connect AI", icon: "plug" },
+  { id: "extensions", title: "Extensions", icon: "blocks" },
 ];
 const act = $("#activity");
 VIEWS.forEach((v) =>
@@ -138,9 +143,9 @@ VIEWS.forEach((v) =>
 act.append(h("div", { class: "spacer" }));
 act.append(h("button", { class: "act", "data-view": "settings", title: "Settings", html: icon("gear"), onclick: () => showView("settings") }));
 
-function showView(id) {
+function showView(id, refresh = false) {
   const app = $("#app");
-  if (S.view === id && !app.classList.contains("no-side")) {
+  if (S.view === id && !refresh && !app.classList.contains("no-side")) {
     app.classList.add("no-side");
     document.querySelectorAll(".act").forEach((b) => b.classList.remove("on"));
     return;
@@ -446,6 +451,7 @@ function initMonaco() {
         bracketPairColorization: { enabled: true },
         stickyScroll: { enabled: true },
       });
+      editor.onDidChangeModelContent(() => notifyEditorChange());
       editor.onDidChangeCursorPosition((e) => ($("#stPos").textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`));
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, saveActive);
       applyTheme();
@@ -491,13 +497,21 @@ function activate(id) {
   S.active = id;
   const tab = S.tabs.find((t) => t.id === id);
   const page = $("#page");
+  S.tabs.forEach((t) => t.kind === "frame" && t.el.classList.toggle("hidden", t.id !== id));
   if (!tab) {
     page.classList.add("hidden");
     $("#monaco").style.visibility = "hidden";
+  } else if (tab.kind === "frame") {
+    page.classList.add("hidden");
+    $("#monaco").style.visibility = "hidden";
+    $("#stLang").textContent = "";
+    $("#stPos").textContent = "";
   } else if (tab.kind === "file") {
     page.classList.add("hidden");
     $("#monaco").style.visibility = "visible";
     editor.setModel(tab.model);
+    S.lastFile = id;
+    notifyEditorChange();
     $("#stLang").textContent = tab.model.getLanguageId();
   } else {
     $("#monaco").style.visibility = "hidden";
@@ -520,7 +534,7 @@ function renderTabs() {
     const x = h("button", { class: "icon-btn sm x", title: dirty ? "Unsaved changes" : "Close", "aria-label": "Close", html: dirty ? '<span class="dot"></span>' : icon("x") });
     x.addEventListener("click", (e) => (e.stopPropagation(), closeTab(t.id)));
     bar.append(h("div", { class: `tab${t.id === S.active ? " on" : ""}`, role: "tab", title: t.path || t.title, onclick: () => activate(t.id), onauxclick: (e) => e.button === 1 && closeTab(t.id) },
-      h("span", { html: icon(t.kind === "file" ? "file" : "spark") }), h("span", { class: "label" }, t.title), x));
+      h("span", { html: icon(t.kind === "file" ? "file" : t.icon || "spark") }), h("span", { class: "label" }, t.title), x));
   }
 }
 
@@ -530,6 +544,11 @@ function closeTab(id) {
   const t = S.tabs[i];
   if (isDirty(t) && !confirm(`${t.title} has unsaved changes. Close anyway?`)) return;
   if (t.kind === "file") t.model.dispose();
+  if (t.kind === "frame") {
+    if (t.frame) X.frames.delete(t.frame.contentWindow);
+    t.el.querySelector("iframe")?.contentWindow && X.frames.delete(t.el.querySelector("iframe").contentWindow);
+    t.el.remove();
+  }
   S.tabs.splice(i, 1);
   if (S.active === id) activate(S.tabs[Math.max(0, i - 1)]?.id);
   else renderTabs();
@@ -562,7 +581,10 @@ function openWelcome() {
           card("book", "Skill libraries", "Checklists for code, video, security, design and more.", () => showView("skills")),
           card("shield", "Supervise the AI", "Set the goal and scope. Reins redirects and locks when it strays.", openTaskForm),
           card("plug", "Connect your AI", "Claude, ChatGPT, Cursor, VS Code, Codex, Gemini.", () => showView("connect")),
-          card("leaf", "See what you saved", "Measured and estimated token and money savings.", () => showView("savings"))),
+          card("leaf", "See what you saved", "Measured and estimated token and money savings.", () => showView("savings")),
+          card("blocks", "Extensions", "Markdown preview, JSON tools, prompt library, or install your own.", () => showView("extensions")),
+          card("globe", "Preview", "See your website or local app right next to the code.", () => openPreview()),
+          card("help", "New here? Take the tour", "One minute: what everything is and what it is for.", () => startTour(0))),
         h("h2", {}, "Shortcuts"),
         h("div", { class: "group", style: "max-width:520px" },
           row("Quick open file", `${MOD} P`), row("Command palette", `${MOD} Shift P`), row("Save", `${MOD} S`),
@@ -781,7 +803,7 @@ function createTerm(container, cli = "") {
   });
   const fit = new FitAddon.FitAddon();
   xterm.loadAddon(fit);
-  xterm.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => window.open(uri, "_blank", "noopener")));
+  xterm.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => (/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(uri) && !uri.startsWith(location.origin) ? openPreview(uri) : window.open(uri, "_blank", "noopener"))));
   xterm.open(el);
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const sock = new WebSocket(`${proto}://${location.host}/ws/term${cli ? `?cli=${encodeURIComponent(cli)}` : ""}`);
@@ -1380,6 +1402,349 @@ drag($("#panelResizer"), (e) => {
   relayout();
 });
 
+// ---------------------------------------------------------------- frames: extensions and the Preview browser
+// Frame tabs keep their <iframe> alive while you switch tabs (moving an iframe reloads it).
+function openFrameTab(id, title, build, tabIcon = "spark") {
+  let tab = S.tabs.find((t) => t.id === id);
+  if (!tab) {
+    const el = h("div", { class: "frame-host hidden" });
+    $("#frames").append(el);
+    tab = { id, kind: "frame", title, el, icon: tabIcon };
+    S.tabs.push(tab);
+    build(el, tab);
+  }
+  activate(id);
+  return tab;
+}
+
+// ----- extensions
+const X = { list: [], perms: {}, frames: new Map() }; // frames: contentWindow -> {ext, tab}
+async function loadExtensions() {
+  const r = await api("/api/ext").catch(() => ({ extensions: [], permissions: {} }));
+  X.list = r.extensions;
+  X.perms = r.permissions;
+  return X.list;
+}
+
+SIDE.extensions = async () => {
+  sideAction("plus", "Install extension", installExtensionDialog);
+  sideAction("refresh", "Refresh", () => showView("extensions", true));
+  const q = h("input", { class: "input", placeholder: "Search extensions", "aria-label": "Search extensions" });
+  const out = h("div");
+  $("#sideBody").append(h("div", { style: "padding-top:4px" }, q), out);
+  await loadExtensions();
+  const render = () => {
+    const f = q.value.toLowerCase();
+    const match = (e) => !f || `${e.name} ${e.description} ${e.id}`.toLowerCase().includes(f);
+    const on = X.list.filter((e) => e.enabled && match(e));
+    const off = X.list.filter((e) => !e.enabled && match(e));
+    const group = (title, items) =>
+      items.length
+        ? [h("div", { class: "group-title" }, `${title} · ${items.length}`), h("div", { class: "group" }, ...items.map(extRow))]
+        : [];
+    out.replaceChildren(...group("Enabled", on), ...group(on.length || off.length ? "Available" : "No extensions", off));
+  };
+  q.addEventListener("input", render);
+  render();
+};
+function extRow(e) {
+  return h("div", { class: "row click ext-row", onclick: () => openExtDetails(e.id), "data-ext": e.id },
+    h("img", { class: "ext-ic", src: e.icon ? `/ext/${e.id}/${e.icon}` : "/brand/icon-192.png", alt: "" }),
+    h("div", { class: "grow" }, h("div", { class: "title" }, e.name), h("div", { class: "sub" }, e.description)),
+    e.enabled ? h("span", { class: "tag ok" }, "On") : h("span", { class: "tag" }, e.builtin ? "Built-in" : "Installed"));
+}
+
+function openExtDetails(id) {
+  openPage(`x:${id}`, X.list.find((e) => e.id === id)?.name || id, (page) => {
+    const e = X.list.find((x) => x.id === id);
+    if (!e) return page.append(h("div", { class: "empty" }, "Extension not found."));
+    const perms = e.permissions.length
+      ? h("div", { class: "group", style: "max-width:560px" }, ...e.permissions.map((p) => h("div", { class: "row" }, h("span", { html: icon("shield") }), h("div", { class: "grow" }, h("div", { class: "title" }, p), h("div", { class: "sub" }, X.perms[p] || "")))))
+      : h("p", { class: "muted" }, "Needs no permissions. It cannot see your files, editor or AI.");
+    const btns = h("div", { class: "btns" });
+    if (e.enabled) {
+      btns.append(
+        h("button", { class: "btn primary", onclick: () => openExtension(e.id) }, iconEl("spark"), "Open"),
+        h("button", { class: "btn", onclick: () => setExt(e.id, "disable") }, "Disable"),
+      );
+    } else {
+      btns.append(h("button", { class: "btn primary", onclick: () => enableExtDialog(e) }, iconEl("check"), e.permissions.length ? "Review and enable" : "Enable"));
+    }
+    if (!e.builtin) btns.append(h("button", { class: "btn danger", onclick: () => confirm(`Remove ${e.name}?`) && setExt(e.id, "uninstall") }, iconEl("trash"), "Uninstall"));
+    page.append(
+      h("div", { class: "welcome" },
+        h("div", { class: "hero" }, h("img", { src: e.icon ? `/ext/${e.id}/${e.icon}` : "/brand/icon-192.png", alt: "" }),
+          h("div", {}, h("h1", {}, e.name), h("p", { class: "lead", style: "margin:0" }, e.description),
+            h("div", { class: "small muted", style: "margin-top:6px" }, `${e.author || "Unknown author"} · v${e.version} · ${e.builtin ? "built-in" : "installed by you"}${e.enabled ? " · enabled" : ""}`))),
+        btns,
+        h("h2", {}, "Permissions"),
+        perms,
+        e.commands.length ? h("h2", {}, "Commands") : null,
+        e.commands.length ? h("div", { class: "group", style: "max-width:560px" }, ...e.commands.map((c) => row(c.title, `${e.name}: ${c.title}`))) : null,
+        e.readme ? h("h2", {}, "About") : null,
+        e.readme ? h("div", { class: "md", html: mdToHtml(e.readme) }) : null,
+      ),
+    );
+  });
+}
+
+function enableExtDialog(e) {
+  if (!e.permissions.length) return setExt(e.id, "enable", []);
+  closeSheet();
+  const boxes = e.permissions.map((p) => {
+    const cb = h("input", { type: "checkbox", "data-p": p });
+    return h("label", { class: "row", style: "cursor:pointer" }, cb, h("div", { class: "grow" }, h("div", { class: "title" }, p), h("div", { class: "sub" }, X.perms[p] || "")));
+  });
+  const go = h("button", { class: "btn primary", disabled: true }, "Enable");
+  const all = () => boxes.every((b) => b.querySelector("input").checked);
+  boxes.forEach((b) => b.querySelector("input").addEventListener("change", () => (go.disabled = !all())));
+  go.addEventListener("click", () => (closeSheet(), setExt(e.id, "enable", e.permissions)));
+  const sheet = h("div", { class: "sheet", role: "dialog", "aria-label": `Enable ${e.name}` },
+    h("div", { class: "head" }, h("div", {}, h("h2", {}, `Allow ${e.name} to:`), h("div", { class: "small muted" }, "Tick each one. You can disable the extension at any time.")), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+    h("div", { class: "group" }, ...boxes),
+    h("div", { class: "btns", style: "justify-content:flex-end" }, h("button", { class: "btn", onclick: closeSheet }, "Cancel"), go),
+  );
+  document.body.append(h("div", { class: "overlay", onclick: closeSheet }), sheet);
+}
+
+async function setExt(id, action, grant) {
+  try {
+    await api(`/api/ext/${id}/${action}`, action === "enable" ? { grant } : {});
+    if (action !== "enable") {
+      const t = S.tabs.find((x) => x.id === `e:${id}`);
+      if (t) closeTab(t.id);
+    }
+    await loadExtensions();
+    toast(action === "enable" ? "Enabled" : action === "disable" ? "Disabled" : "Removed");
+    if (S.view === "extensions") showView("extensions", true);
+    if (action === "uninstall") closeTab(`x:${id}`);
+    else openExtDetails(id);
+    if (action === "enable") openExtension(id);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function installExtensionDialog() {
+  openPalette(
+    [{ label: "Example: the Reins repository's sample extension", hint: "GitHub", run: () => installExt({ github: "https://github.com/astrospacelive-maker/reins/tree/main/extensions/regex-lab" }) }],
+    "GitHub address (https://github.com/owner/repo) or a folder path on this computer",
+    (text) => {
+      const v = text.trim();
+      installExt(/^https:\/\/github\.com\//.test(v) ? { github: v } : { folder: v });
+    },
+  );
+}
+async function installExt(body) {
+  toast("Installing...");
+  try {
+    const e = await api("/api/ext/install", body);
+    await loadExtensions();
+    toast(`${e.name} installed. Review its permissions to enable it.`);
+    if (S.view === "extensions") showView("extensions", true);
+    openExtDetails(e.id);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/** Opens an enabled extension in a sandboxed frame tab. */
+function openExtension(id, command) {
+  const e = X.list.find((x) => x.id === id && x.enabled);
+  if (!e) return toast("Enable the extension first", true);
+  const tab = openFrameTab(`e:${id}`, e.name, (el, tab) => {
+    const frame = h("iframe", { class: "ext-frame", src: `/ext/${id}/${e.main}`, title: e.name, sandbox: "allow-scripts allow-forms allow-modals", referrerpolicy: "no-referrer" });
+    el.append(frame);
+    tab.frame = frame;
+    // Register at once: the extension may call the bridge before "load" fires.
+    X.frames.set(frame.contentWindow, { ext: e, tab });
+    frame.addEventListener("load", () => {
+      tab.loaded = true;
+      post(frame, { event: "theme", data: document.documentElement.dataset.theme });
+      if (tab.pending) (post(frame, { event: "command", data: tab.pending }), (tab.pending = null));
+    });
+  });
+  if (command) {
+    if (tab.loaded) post(tab.frame, { event: "command", data: command });
+    else tab.pending = command;
+  }
+}
+const post = (frame, msg) => frame.contentWindow?.postMessage({ reins: 1, ...msg }, "*");
+
+// The bridge: every call is checked against what the user granted to that extension.
+const BRIDGE = {
+  "editor.getText": ["editor.read", () => {
+    const t = activeFileTab() || lastFileTab();
+    return t ? { path: t.path, lang: t.model.getLanguageId(), text: t.model.getValue() } : null;
+  }],
+  "editor.getSelection": ["editor.read", () => {
+    const t = activeFileTab() || lastFileTab();
+    const sel = editor?.getSelection();
+    return t && sel ? { path: t.path, text: t.model.getValueInRange(sel) } : null;
+  }],
+  "editor.setText": ["editor.write", (p) => {
+    const t = lastFileTab();
+    if (!t) throw new Error("No file is open");
+    if (typeof p?.text !== "string" || p.text.length > 5_000_000) throw new Error("text must be a string under 5 MB");
+    t.model.pushEditOperations([], [{ range: t.model.getFullModelRange(), text: p.text }], () => null);
+    renderTabs();
+    return true;
+  }],
+  "editor.replaceSelection": ["editor.write", (p) => {
+    const t = lastFileTab();
+    const sel = editor?.getSelection();
+    if (!t || !sel) throw new Error("No selection");
+    if (typeof p?.text !== "string") throw new Error("text must be a string");
+    t.model.pushEditOperations([], [{ range: sel, text: p.text }], () => null);
+    renderTabs();
+    return true;
+  }],
+  "workspace.readFile": ["workspace.read", (p) => api(`/api/fs/read?path=${encodeURIComponent(String(p?.path || ""))}`)],
+  "workspace.list": ["workspace.read", (p) => api(`/api/fs/list?path=${encodeURIComponent(String(p?.path || ""))}`)],
+  "ai.compose": ["ai.compose", (p) => {
+    if (typeof p?.text !== "string" || p.text.length > 20000) throw new Error("text must be a string under 20000 characters");
+    setDock(true);
+    composer.value = p.text;
+    composer.dispatchEvent(new Event("input"));
+    composer.focus();
+    toast("Placed in the AI composer. Check it and press Send.");
+    return true;
+  }],
+  "ui.toast": [null, (p) => (toast(String(p?.text || "").slice(0, 200)), true)],
+};
+const lastFileTab = () => S.tabs.find((t) => t.kind === "file" && t.id === S.lastFile) || [...S.tabs].reverse().find((t) => t.kind === "file");
+window.addEventListener("message", async (ev) => {
+  const ctx = X.frames.get(ev.source);
+  const m = ev.data;
+  if (!ctx || !m || m.reins !== 1 || typeof m.id !== "number" || typeof m.method !== "string") return;
+  const reply = (r) => ev.source.postMessage({ reins: 1, re: m.id, ...r }, "*");
+  const entry = BRIDGE[m.method];
+  if (!entry) return reply({ error: `Unknown method ${m.method}` });
+  const [perm, fn] = entry;
+  // Re-check against the latest grant: disabling takes effect immediately.
+  const ext = X.list.find((x) => x.id === ctx.ext.id);
+  if (!ext?.enabled) return reply({ error: "Extension is disabled" });
+  if (perm && !ext.granted.includes(perm)) return reply({ error: `Permission "${perm}" was not granted` });
+  try {
+    reply({ result: await fn(m.params) });
+  } catch (e) {
+    reply({ error: e.message });
+  }
+});
+// Live editor events for extensions that may read the editor.
+let extEditTimer;
+function notifyEditorChange() {
+  clearTimeout(extEditTimer);
+  extEditTimer = setTimeout(() => {
+    const t = lastFileTab();
+    const data = t ? { path: t.path, lang: t.model.getLanguageId(), text: t.model.getValue() } : null;
+    for (const [win, { ext }] of X.frames) {
+      const cur = X.list.find((x) => x.id === ext.id);
+      if (cur?.enabled && cur.granted.includes("editor.read")) win.postMessage({ reins: 1, event: "editorChange", data }, "*");
+    }
+  }, 250);
+}
+function notifyTheme() {
+  for (const win of X.frames.keys()) win.postMessage({ reins: 1, event: "theme", data: document.documentElement.dataset.theme }, "*");
+}
+
+// ----- Preview: a small browser for local dev servers and web pages
+const OWN_ORIGIN = location.origin;
+function openPreview(url) {
+  const existed = S.tabs.some((t) => t.id === "w:preview");
+  const tab = openFrameTab("w:preview", "Preview", (el, tab) => {
+    url = url || localStorage.getItem("reins.previewUrl") || "http://localhost:3000/";
+    const addr = h("input", { class: "addr", value: url, spellcheck: "false", "aria-label": "Address" });
+    const frame = h("iframe", { class: "web-frame", title: "Preview", sandbox: "allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads", referrerpolicy: "no-referrer" });
+    const note = h("div", { class: "web-note hidden" });
+    const bar = h("div", { class: "web-bar" },
+      h("button", { class: "icon-btn sm", title: "Reload", "aria-label": "Reload", html: icon("refresh"), onclick: () => go(addr.value) }),
+      addr,
+      h("button", { class: "icon-btn sm", title: "Open in your browser", "aria-label": "Open in your browser", html: icon("globe"), onclick: () => window.open(addr.value, "_blank", "noopener") }));
+    el.classList.add("web");
+    el.append(bar, h("div", { class: "web-body" }, frame, note));
+    const go = (raw) => {
+      let u;
+      try {
+        u = new URL(/^https?:\/\//.test(raw.trim()) ? raw.trim() : `http://${raw.trim()}`);
+      } catch {
+        return toast("That is not a web address", true);
+      }
+      if (u.origin === OWN_ORIGIN) return toast("Reins itself cannot be opened inside Reins", true);
+      addr.value = u.href;
+      localStorage.setItem("reins.previewUrl", u.href);
+      note.classList.add("hidden");
+      frame.src = "about:blank";
+      setTimeout(() => (frame.src = u.href), 30);
+      const local = /^(localhost|127\.0\.0\.1)$/.test(u.hostname);
+      if (!local) {
+        note.innerHTML = `Many sites refuse to be shown inside other apps. If the page stays blank, use <b>Open in your browser</b>.`;
+        note.classList.remove("hidden");
+      }
+    };
+    tab.go = go;
+    addr.addEventListener("keydown", (e) => e.key === "Enter" && go(addr.value));
+    go(url);
+  }, "globe");
+  if (existed && url) tab.go(url);
+  return tab;
+}
+
+// ----- Guide: a short tour for people who are new to all of this
+const TOUR = [
+  { sel: ".brand", title: "Welcome to Reins", text: "This is your workspace. Reins runs only on this computer. It helps you give AI clear instructions, keeps the AI on task and shows what you saved. This tour takes one minute." },
+  { sel: ".activitybar", title: "Sections", text: "Each icon opens a section: files, search, Prompt Studio, skills, supervisor, savings, connections and extensions. Click the same icon again to hide the side panel." },
+  { sel: ".sidebar", title: "Side panel", text: "Shows the section you picked. In Explorer you see your project's files: click one to open it in the editor." },
+  { sel: ".workbench", title: "Editor", text: "Files and pages open here as tabs, like in VS Code. Edit, then press " + MOD + " S to save." },
+  { sel: ".aidock", title: "AI assistant", text: "Pick Claude, Codex or Gemini here. It runs in a real terminal on this computer. Write in your own words: Reins turns it into a clear brief before sending." },
+  { sel: "#plusBtn", title: "Add context", text: "Attach the file you are working on, some selected code, a web page or a skill, so the AI knows exactly what you mean. Typing @ does the same for files." },
+  { sel: "#slashBtn", title: "Commands", text: "Type / to see everything you can do: stop the AI, clear its memory, save the conversation, start a supervised task and more." },
+  { sel: ".mode-pill", title: "Refine", text: "When this is on, Reins rewrites your message as a precise brief (goal, must, must not, output) before the AI sees it. Fewer misunderstandings, fewer wasted tokens." },
+  { sel: "#trustRing", title: "Supervisor", text: "When you start a supervised task, this ring shows how much the AI can still be trusted. If it leaves the task or breaks your rules, Reins redirects it, and after three strikes it is locked." },
+  { sel: "#savedPill", title: "Savings", text: "How many tokens and how much money Reins saved you. Click it for the details: what was measured and what is estimated." },
+  { sel: '[data-view="connect"]', title: "Connect your AI apps", text: "Step-by-step setup for Claude Desktop, Claude Code, Cursor, VS Code, Codex and Gemini, so they use Reins too." },
+  { sel: '[data-view="extensions"]', title: "Extensions", text: "Add tools: Markdown preview, JSON tools, a prompt library and more, or install one from GitHub. Each runs sealed off and only gets the permissions you allow." },
+  { sel: "#cmdCenter", title: "Find anything", text: MOD + " P opens any file. " + MOD + " Shift P lists every command. You can restart this tour there: Help: show the guide." },
+];
+function startTour(i = 0) {
+  endTour();
+  const step = TOUR[i];
+  if (!step) return localStorage.setItem("reins.toured", "1");
+  const target = document.querySelector(step.sel);
+  if (!target || !target.offsetParent) return startTour(i + 1);
+  const r = target.getBoundingClientRect();
+  const pad = 6;
+  const spot = h("div", { class: "tour-spot", style: `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px` });
+  const next = h("button", { class: "btn primary" }, i === TOUR.length - 1 ? "Done" : "Next");
+  next.addEventListener("click", () => startTour(i + 1));
+  const card = h("div", { class: "tour-card", role: "dialog", "aria-label": step.title },
+    h("div", { class: "small muted" }, `${i + 1} of ${TOUR.length}`),
+    h("h3", {}, step.title),
+    h("p", {}, step.text),
+    h("div", { class: "btns", style: "justify-content:space-between" },
+      h("button", { class: "btn", onclick: () => (endTour(), localStorage.setItem("reins.toured", "1")) }, "Skip"),
+      h("div", { style: "display:flex;gap:8px" }, i ? h("button", { class: "btn", onclick: () => startTour(i - 1) }, "Back") : null, next)));
+  document.body.append(h("div", { class: "tour-block" }), spot, card);
+  // Place the card next to the target, inside the window.
+  const cw = card.offsetWidth, ch = card.offsetHeight, gap = 14;
+  let left = r.right + gap, top = r.top;
+  if (left + cw > innerWidth - 8) left = r.left - cw - gap;
+  if (left < 8) (left = Math.min(Math.max(8, r.left), innerWidth - cw - 8), (top = r.bottom + gap));
+  if (top + ch > innerHeight - 8) top = Math.max(8, r.top - ch - gap);
+  if (top < 8) top = 8;
+  card.style.left = `${left}px`;
+  card.style.top = `${top}px`;
+  next.focus();
+}
+function endTour() {
+  document.querySelectorAll(".tour-block,.tour-spot,.tour-card").forEach((e) => e.remove());
+}
+document.addEventListener("keydown", (e) => {
+  if (!document.querySelector(".tour-card")) return;
+  if (e.key === "Escape") (endTour(), localStorage.setItem("reins.toured", "1"));
+});
+window.addEventListener("resize", () => document.querySelector(".tour-card") && endTour());
+
 // ---------------------------------------------------------------- command palette
 /** onText: when given, Enter with no matching item passes the typed text to it. */
 function openPalette(items, placeholder = "Type a command", onText = null) {
@@ -1452,6 +1817,13 @@ const COMMANDS = () => [
   { label: "View: theme dark", run: () => (localStorage.setItem("reins.theme", "dark"), applyTheme()) },
   { label: "View: theme system", run: () => (localStorage.setItem("reins.theme", "system"), applyTheme()) },
   { label: "Help: welcome", run: openWelcome },
+  { label: "Help: show the guide", run: () => startTour(0) },
+  { label: "Preview: open a web page or local app", run: () => openPreview() },
+  { label: "Extensions: install from GitHub or a folder", run: installExtensionDialog },
+  ...X.list.filter((e) => e.enabled).flatMap((e) => [
+    { label: `${e.name}: open`, hint: "extension", run: () => openExtension(e.id) },
+    ...e.commands.map((c) => ({ label: `${e.name}: ${c.title}`, hint: "extension", run: () => openExtension(e.id, c.id) })),
+  ]),
   ...VIEWS.map((v) => ({ label: `Show: ${v.title}`, run: () => showView(v.id) })),
   { label: "Account: sign out", run: () => $("#logoutBtn").click() },
 ];
@@ -1523,5 +1895,7 @@ $("#savedPill").addEventListener("click", () => showView("savings"));
   S.view = null; // showView toggles when called with the current view
   showView(first);
   openWelcome();
+  loadExtensions();
+  if (!localStorage.getItem("reins.toured")) setTimeout(() => startTour(0), 900);
   setInterval(refreshState, 5000);
 })();

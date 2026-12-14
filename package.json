@@ -48,7 +48,8 @@
     "assets/brand/app-icon.png",
     "README.md",
     "LICENSE",
-    "SECURITY.md"
+    "SECURITY.md",
+    "extensions"
   ],
   "engines": {
     "node": ">=22.5"

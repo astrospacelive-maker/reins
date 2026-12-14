@@ -1,0 +1,18 @@
+{
+  "id": "prompt-library",
+  "name": "Prompt Library",
+  "version": "1.0.0",
+  "description": "Ready request templates. One click puts a template in the AI composer.",
+  "permissions": [
+    "ai.compose"
+  ],
+  "commands": [
+    {
+      "id": "open",
+      "title": "Open library"
+    }
+  ],
+  "main": "index.html",
+  "icon": "icon.svg",
+  "author": "Reins"
+}

@@ -284,3 +284,56 @@ test("savings: measured and estimated parts are reported separately", () => {
   assert.ok(s.blockedActions > 0);
   assert.equal(s.totalSaved, s.compressionSaved + s.avoidedTokens);
 });
+
+// ------------------------------------------------------------------ extensions
+test("extensions: manifests are validated, enabling needs every permission, files are sandboxed", async () => {
+  const ext = await import("../dist/extensions.js");
+  assert.throws(() => ext.parseManifest({ id: "Bad Id", name: "x", version: "1", description: "d", main: "index.html" }), /id/);
+  assert.throws(() => ext.parseManifest({ id: "ok-id", name: "x", version: "1", description: "d", main: "../index.html" }), /main/);
+  assert.throws(() => ext.parseManifest({ id: "ok-id", name: "x", version: "1", description: "d", main: "index.html", permissions: ["disk.everything"] }), /Unknown permission/);
+  assert.equal(ext.parseGithubUrl("https://github.com/a/b/tree/main/extensions/x").sub, "extensions/x");
+  assert.throws(() => ext.parseGithubUrl("https://evil.example.com/a/b"), /github\.com/);
+
+  // Built-ins are listed and start disabled.
+  const list = ext.listExtensions();
+  assert.ok(["markdown-preview", "json-tools", "regex-lab", "prompt-library"].every((id) => list.some((e) => e.id === id && !e.enabled)));
+  assert.throws(() => ext.enableExtension("json-tools", ["editor.read"]), /Grant these permissions/);
+  assert.deepEqual(ext.enableExtension("json-tools", ["editor.read", "editor.write"]).granted, ["editor.read", "editor.write"]);
+  assert.throws(() => ext.uninstallExtension("json-tools"), /Built-in/);
+
+  // Install from a folder: bad file types are refused, good ones start disabled.
+  const src = mkdtempSync(join(tmpdir(), "reins-ext-"));
+  writeFileSync(join(src, "reins-extension.json"), JSON.stringify({ id: "my-tool", name: "My tool", version: "0.1.0", description: "Test", author: "me", main: "index.html", permissions: ["workspace.read"] }));
+  writeFileSync(join(src, "index.html"), "<p>hi</p>");
+  writeFileSync(join(src, "run.exe"), "MZ");
+  assert.throws(() => ext.installFromFolder(src), /File type not allowed/);
+  spawnSync(process.execPath, ["-e", `require("fs").rmSync(${JSON.stringify(join(src, "run.exe"))})`]);
+  const inst = ext.installFromFolder(src);
+  assert.equal(inst.enabled, false);
+  assert.equal(inst.builtin, false);
+
+  // Served with an opaque-origin sandbox and no network; traversal refused.
+  const r = await raw("/ext/my-tool/index.html");
+  assert.equal(r.status, 200);
+  const csp = r.headers.get("content-security-policy");
+  assert.match(csp, /^sandbox allow-scripts/);
+  assert.doesNotMatch(csp, /allow-same-origin/);
+  assert.match(csp, /connect-src 'none'/);
+  assert.equal((await raw("/ext/my-tool/..%2F..%2Freins.db")).status, 404);
+  assert.equal((await raw("/ext/my-tool/reins-extension.json")).status, 200);
+
+  // The API needs a session, and a sandboxed frame (Origin: null) cannot change anything.
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+  assert.equal((await raw("/api/ext")).status, 401);
+  const listed = await (await raw("/api/ext", { Cookie: cookie })).json();
+  assert.ok(listed.extensions.some((e) => e.id === "my-tool"));
+  const nullOrigin = await raw("/api/ext/my-tool/enable", { Cookie: cookie, Origin: "null", "Content-Type": "application/json" }, "POST", JSON.stringify({ grant: ["workspace.read"] }));
+  assert.equal(nullOrigin.status, 403);
+  const okEnable = await raw("/api/ext/my-tool/enable", { Cookie: cookie, Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json" }, "POST", JSON.stringify({ grant: ["workspace.read"] }));
+  assert.equal(okEnable.status, 200);
+  const del = await raw("/api/ext/my-tool/uninstall", { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }, "POST", "{}");
+  assert.equal(del.status, 200);
+  assert.equal((await raw("/ext/my-tool/index.html")).status, 404);
+  // The main page may frame its extensions and local previews, nothing may frame it.
+  assert.match((await raw("/api/status")).headers.get("content-security-policy"), /frame-src 'self' http:\/\/localhost:\*/);
+});

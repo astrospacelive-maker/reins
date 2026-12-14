@@ -676,3 +676,43 @@ kbd {
 .menu li.it .desc { color: var(--text-2); }
 .menu li.it.on .cmd, .menu li.it.on .desc { color: #fff; }
 .monaco-editor .decorationsOverviewRuler { opacity: 0.6; }
+
+/* ---------- frame tabs: extensions and preview ---------- */
+.frame-host { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.ext-frame, .web-frame { flex: 1; width: 100%; border: 0; background: transparent; }
+.web-frame { background: #fff; border-radius: 12px; }
+.web-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 8px; flex: none; }
+.web-bar .addr { flex: 1; height: 30px; border-radius: 999px; border: 1px solid transparent; background: var(--glass-strong); box-shadow: var(--shadow-sm); padding: 0 14px; outline: none; font: 12.5px var(--mono); color: var(--text); }
+.web-bar .addr:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--active); }
+.web-body { position: relative; flex: 1; display: flex; min-height: 0; }
+.web-note { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 80%; padding: 8px 14px; border-radius: 999px; background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); font-size: 12px; color: var(--text-2); }
+.ext-ic { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+.ext-row .sub { white-space: nowrap; }
+
+/* ---------- guide ---------- */
+.tour-block { position: fixed; inset: 0; z-index: 70; }
+.tour-spot {
+  position: fixed;
+  z-index: 71;
+  border-radius: 16px;
+  box-shadow: 0 0 0 9999px rgba(12, 10, 30, 0.5), 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 30px 6px rgba(116, 87, 255, 0.35);
+  pointer-events: none;
+  transition: all 0.35s var(--ease);
+}
+.tour-card {
+  position: fixed;
+  z-index: 72;
+  width: min(340px, 90vw);
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow), var(--glass-shine);
+  animation: menu-in 0.25s var(--ease);
+}
+.tour-card h3 { margin: 4px 0 6px; font-size: 17px; letter-spacing: -0.015em; }
+.tour-card p { margin: 0; color: var(--text-2); line-height: 1.55; }
+:root[data-theme="dark"] .tour-spot { box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.66), 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 30px 6px rgba(116, 87, 255, 0.45); }
+.tab { flex: none; }

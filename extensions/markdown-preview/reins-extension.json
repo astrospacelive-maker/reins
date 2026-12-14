@@ -1,0 +1,18 @@
+{
+  "id": "markdown-preview",
+  "name": "Markdown Preview",
+  "version": "1.0.0",
+  "description": "Live preview of the Markdown file open in the editor.",
+  "permissions": [
+    "editor.read"
+  ],
+  "commands": [
+    {
+      "id": "open",
+      "title": "Open preview"
+    }
+  ],
+  "main": "index.html",
+  "icon": "icon.svg",
+  "author": "Reins"
+}
