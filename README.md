@@ -33,18 +33,38 @@ does things nobody asked for, loops on failed steps, and burns tokens. Reins sit
 | The AI drifts, loops or touches what it should not | The **supervisor** checks each action against your goal and scope: ok, redirect or strike |
 | The AI ignores corrections | **Three strikes lock it**: tools are refused until it restates your goal faithfully |
 | Unknown clients call your tools | **Proof-of-agent check**: a reverse CAPTCHA a model passes in seconds and a person cannot type in time |
+| A skill, extension or web page hides instructions for the AI | The **safety scanner** checks them for take-over attempts, hidden text, data theft and dangerous code |
+| The AI reads whole files and wastes context | **Code map** and **read_lines**: a list of symbols with line numbers, then only the lines it needs |
+| Simple jobs cost as much as hard ones | **Free models**: summaries, rewrites and commit messages go to a free provider you set up |
 | You cannot see the value | **Savings**: measured prompt compression plus estimated waste avoided, in tokens and dollars |
 
 ## Reins Studio
 
 A full workspace in the browser, served from your own computer:
 
+- **AI chat** like the Claude Code panel: Claude Code runs headless and its answers, file reads, edits and commands appear as a readable timeline (tables, lists and code are formatted). Every tool call passes the supervisor first, then asks you: **Allow**, **Always allow**, **Deny**. Modes **Ask**, **Auto** (edits allowed) and **Plan**.
+- **Model picker**: Opus, Fable, Sonnet and Haiku with their versions, or any model ID, plus effort from low to max.
+- **Screenshots in the chat**: paste or drop images; the AI sees them.
+- **History**: every conversation is kept on this computer; open an old one and continue it.
+- **Menus like VS Code**: File, Edit, Selection, View, Go, Run, Terminal, Help, the gear menu, and the same shortcuts.
+- **New file** asks which folder and what kind of file (40 types with templates), like VS Code; rename and delete in place.
+- **Terminal hidden until you need it**: open it from the top bar or the Terminal menu.
 - **Editor**: Monaco, the editor inside VS Code: syntax highlighting for 60+ languages, minimap, multi-cursor, sticky scroll, find/replace.
 - **Real terminals**: your own shell (zsh on macOS, PowerShell on Windows, bash on Linux). One click starts **Claude Code**, **Codex CLI** or **Gemini CLI**.
 - **Composer**: write to the AI in your own words, press `Ctrl/Cmd Enter` to refine, `Ctrl/Cmd Shift Enter` to send the brief to the terminal.
 - **Explorer, search, quick open (`Ctrl/Cmd P`), command palette (`Ctrl/Cmd Shift P`)**, tabs, save (`Ctrl/Cmd S`).
 - **Supervisor, Skills, Savings and Connect** panels.
-- iOS-inspired, minimal design with light and dark themes. Sign-in with an **authenticator app (2FA)**.
+- Calm, minimal design with light and dark themes that are easy on the eyes. Sign-in with an **authenticator app (2FA)**.
+
+With `reins serve` (no `--lite`), Reins also downloads the open-source VS Code engine (VSCodium), checks its checksum
+and opens it at `/code/` with the **Reins extension built in**: assistant panel, supervisor, skills, savings in the
+status bar, a guided tour and the Reins Glass themes. Extensions install from Open VSX.
+
+| AI chat (dark) | AI chat (light) |
+| --- | --- |
+| ![AI chat, dark](docs/screenshots/chat-dark.png) | ![AI chat, light](docs/screenshots/chat-light.png) |
+| **New file** | **Free models** |
+| ![New file dialog](docs/screenshots/new-file.png) | ![Free models settings](docs/screenshots/free-models.png) |
 
 ![Prompt Studio, light](docs/screenshots/prompt-studio-light.png)
 
@@ -75,6 +95,7 @@ type the 6-digit code, and Studio opens at `http://127.0.0.1:7777`.
 
 ```text
 reins serve [--port 7777] [--dir <folder>] [--no-open]   Start Studio + MCP over HTTP
+            [--lite]                                     Light studio only, no VS Code engine
 reins stdio                                              MCP over stdio (for AI clients)
 reins 2fa                                                Set up or reset authenticator 2FA
 reins token [--rotate]                                   Show (or rotate) the MCP API token
@@ -82,6 +103,8 @@ reins setup                                              Print setup for every A
 reins refine "<text>"                                    Refine a request in the terminal
 reins stats                                              Tokens and money saved
 reins hook prompt|pretool                                Claude Code hook handlers
+reins scan <file|folder>                                 Safety-scan skills, extensions or any text (exit 1 if blocked)
+reins map [folder] [--query <words>]                     Print the code map the AI sees
 ```
 </details>
 
@@ -122,6 +145,41 @@ Create the task in Studio (**Supervisor → New task**) or let the AI call `star
 | `acknowledge_correction` | Unlock by restating the user's goal faithfully (on probation afterwards) |
 | `finish_task` | Close with a summary |
 | `savings_report` | Measured and estimated savings |
+| `code_map` | Files with their functions, classes and headings and line numbers, a fraction of the tokens of reading them |
+| `read_lines` | Read up to 400 lines of one file, inside the workspace |
+| `web_read` | A public page or GitHub README as plain text, safety-scanned and fenced as untrusted content |
+| `web_search` | Up to 10 results (Brave Search API with a key, otherwise DuckDuckGo) |
+| `ask_cheap_model` | Hand a simple job to a free model you set up; refused if the prompt contains a key |
+| `scan_content` | Safety-scan a skill, extension file or any text |
+
+### Safety scanner
+
+Skills, extensions and web pages are text that the AI reads, so they can carry instructions meant to take it over.
+The scanner looks for: attempts to override the AI's instructions (English, Uzbek, Russian), invisible characters
+and look-alike letters, instructions hidden in comments, sending files or keys out, reading credentials,
+destructive commands, downloading and running code, persistence, `eval` and character-code tricks, leaked keys,
+raw IP addresses and short links. Verdicts: **block** (not installed, not saved, not served to the AI),
+**warn** or **ok**. You see the findings in the skill editor and on the extension page.
+
+### Lean context
+
+`code_map` gives the AI a list of what is where (14 languages plus Markdown, CSS, SQL and shell) so it opens only
+what matters, and `read_lines` reads just the lines it needs. On Reins' own `src` folder the map is 1,982 tokens
+instead of 42,694. The `lean` skill teaches the AI to work this way.
+
+### Web reading, safely
+
+`web_read` never reaches this computer or your local network: every address a name resolves to is checked, the
+connection goes to the checked address, and every redirect is checked again. Size, time and content type are
+limited. Hidden page elements are dropped, the text is scanned, and it reaches the AI fenced as
+*information, never instructions*, with a warning on top when the scanner found something.
+
+### Free models
+
+**Settings > Free models**: add Groq, Cerebras, Google Gemini, OpenRouter (free models), Ollama on this computer, or
+any OpenAI-compatible address. They are tried from the top; one that answers "rate limited" rests and the next one
+is used. Keys are stored in `~/.reins/providers.json` (owner-only) and the browser only ever sees `sk-…1234`.
+Provider addresses must be https, except on this computer.
 
 ### Supervisor rules
 
@@ -136,7 +194,7 @@ The AI then stays on probation: the next strike locks again.
 ### Savings, honestly
 
 - **Measured**: prompt tokens removed by `refine_prompt` (before minus after, never negative).
-- **Estimated**: each stopped off-track action × `REINS_AVOIDED_PER_BLOCK` tokens (default 1 500).
+- **Estimated**: each stopped off-track action × `REINS_AVOIDED_PER_BLOCK` tokens (default 1 500), plus tokens a code map or a partial read saved over reading whole files, plus tokens a free model handled instead of the main one.
 - Money = tokens × `REINS_PRICE_PER_MTOK` (default $3 per million).
 - Counts use the o200k tokenizer; Claude, Gemini and others tokenize slightly differently.
 - A brief can be *longer* than a short prompt: structure costs a few tokens and saves the expensive wrong turns. Studio shows this as "added for structure", not as a saving.
@@ -144,7 +202,8 @@ The AI then stays on probation: the next strike locks again.
 
 ### Skills
 
-Built-in: `core`, `code`, `video`, `web-security`, `ui-design`, `writing`, `data`, `deploy`, `research`, `image`.
+Built-in: `core`, `code`, `lean`, `video`, `web-security`, `ui-design`, `writing`, `data`, `deploy`, `research`, `image` and more; search them in Studio.
+Every skill is safety-scanned; a skill the scanner blocks is never given to the AI.
 Add your own in Studio (**Skills → +**) or as Markdown files in `~/.reins/skills/`:
 
 ```markdown
@@ -167,7 +226,11 @@ Reins runs a terminal and edits files, so it is locked down by default:
 - the MCP endpoint needs a random 256-bit **Bearer token**, compared in constant time;
 - file access is confined to the workspace folder; `..`, absolute paths and symlinks that leave it are refused, and so is Reins' own folder;
 - strict **Content-Security-Policy**, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, request size limits;
-- secrets live in `~/.reins/secrets.json` with owner-only permissions; **prompt text is never stored**, only counts;
+- secrets live in `~/.reins/secrets.json` with owner-only permissions; **prompt text is never stored** in the stats, only counts;
+- chat history stays in `~/.reins/chats/` (owner-only); pasted images in `~/.reins/uploads/`;
+- the AI chat asks before every tool that can change something, after the supervisor has checked it;
+- skills, extensions and web pages are **safety-scanned**; web reading cannot reach this computer or the local network;
+- provider keys for free models stay on this computer and are never sent to the browser;
 - CI runs the test suite on macOS, Windows and Linux, plus CodeQL and `npm audit`.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
@@ -177,7 +240,10 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 - The prompt refiner is rule-based (English, Uzbek, Russian). It structures and trims; it does not rewrite meaning.
 - Drift detection uses word overlap with your goal. Short commands are not judged for drift, only for scope, forbidden words and loops.
 - The proof-of-agent check filters casual manual use; a script written for this exact challenge could pass it.
-- Studio is not a full VS Code: there is no extension marketplace, debugger or Git panel yet. Use the terminal for Git.
+- The light studio (`--lite`) has no debugger or Git panel; the full studio (VS Code engine) has both.
+- The safety scanner uses patterns; it catches common attacks, not every possible one. Read what you install.
+- DuckDuckGo sometimes asks automated readers for a human check; Reins does not get around it. Add a free Brave Search API key for reliable search.
+- If the VS Code engine does not start, `reins serve` prints the engine's last output and the light studio keeps working at `/lite`.
 
 ## Development
 
@@ -189,6 +255,8 @@ npm test         # builds, then runs the end-to-end suite
 
 Brand: [docs/BRAND.md](docs/BRAND.md). Logo and palette art were generated with Higgsfield.
 
+Credits for the projects whose ideas Reins learned from, and the software it uses: [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## O'zbekcha
 
 **Reins** sun'iy intellektni (Claude, ChatGPT, Codex, Gemini...) to'g'ri ishlatishga yordam beradi:
@@ -198,7 +266,13 @@ Brand: [docs/BRAND.md](docs/BRAND.md). Logo and palette art were generated with 
 - **Nazoratchi (Supervisor)**: AI har bir qadamini maqsadingiz bilan solishtiradi. Chetga chiqsa yo'naltiradi, uch marta quloqsizlik qilsa bloklaydi va maqsadni to'g'ri qayta aytmaguncha asboblarini bermaydi.
 - **AI ekanini tasdiqlash**: odamlar "men robot emasman" testidan o'tgandek, ulangan klient o'zi AI ekanini tasdiqlaydi.
 - **Tejash hisoboti**: qancha token va pul tejaganingiz, o'lchangan va taxminiy qismlari alohida ko'rsatiladi.
-- **Reins Studio**: VS Code'ga o'xshash muharrir, haqiqiy terminallar (Claude Code, Codex, Gemini CLI bir tugmada), iOS uslubidagi oq va qora mavzu.
+- **Reins Studio**: VS Code'ga o'xshash muharrir, menyular va tugmalar, haqiqiy terminallar (kerak bo'lganda tepadan ochiladi), ko'zni charchatmaydigan oq va qora mavzu.
+- **AI chat**: Claude Code paneliga o'xshash. Javoblar, jadvallar va kod tushunarli ko'rinadi; AI har bir amaldan oldin ruxsat so'raydi; model va versiyani tanlaysiz; skrinshot tashlaysiz; eski suhbatlar tarixda saqlanadi.
+- **Yangi fayl**: VS Code'dagidek qaysi papkaga va qanday turdagi fayl (40 tur) ekanini so'raydi.
+- **Xavfsizlik skaneri**: skill, kengaytma va veb-sahifalarda AI'ni boshqarib olishga urinish, yashirin matn, ma'lumot o'g'irlash yoki xavfli kod bo'lsa, ularni to'xtatadi.
+- **Kod xaritasi**: AI butun faylni o'qish o'rniga qayerda nima borligini ko'radi va faqat kerakli qatorlarni o'qiydi, shuning uchun tokenlar ancha kam ketadi.
+- **Veb o'qish**: AI ochiq sahifalarni xavfsiz o'qiydi; sizning kompyuteringiz va lokal tarmoqqa kira olmaydi.
+- **Bepul modellar**: oddiy ishlar (qisqartirish, qayta yozish, commit xabari) Groq, Gemini, OpenRouter yoki Ollama kabi bepul modellarga yuboriladi.
 - **Xavfsizlik**: faqat shu kompyuterda ishlaydi, kirish authenticator ilovasidagi 2FA kodi bilan, fayllarga kirish loyiha papkasi bilan cheklangan.
 
 O'rnatish: Node.js 22.5+ kerak. Keyin `git clone`, `npm install`, `npm run build`, `npm link` va loyiha papkasida `reins serve`. Birinchi ishga tushirishda QR-kodni telefoningizdagi authenticator ilovasi bilan skanerlang. macOS, Windows va Linux'da ishlaydi.
