@@ -952,3 +952,10 @@ mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inh
 .scan-row.high .sev { color: var(--red); } .scan-row.medium .sev { color: var(--amber); } .scan-row.low .sev { color: var(--text-3); }
 .tag.bad { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
 .tag.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+
+/* free models */
+.prov-row { gap: 6px; flex-wrap: wrap; }
+.prov-row .grow { flex: 1 1 100%; }
+.prov-row > .small { margin-right: auto; }
+.prov-row .icon-btn { min-width: 26px; }
+.prov-form { display: grid; gap: 6px; }

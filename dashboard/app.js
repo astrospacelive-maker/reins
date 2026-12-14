@@ -659,8 +659,68 @@ SIDE.settings = () => {
       } }, iconEl("refresh"), "Rotate MCP token"),
       h("button", { class: "btn", onclick: () => $("#logoutBtn").click() }, iconEl("logout"), "Sign out")),
     h("p", { class: "small muted", style: "margin:12px 6px" }, "To reset 2FA, run reins 2fa in a terminal on this computer."),
+    freeModelsSection(),
   );
 };
+
+// Free models (router): providers tried in order; simple jobs go there instead of the paid model.
+function freeModelsSection() {
+  const box = h("div", { id: "freeModels" });
+  const paint = (d) => {
+    box.replaceChildren(
+      h("div", { class: "group-title" }, "Free models"),
+      h("p", { class: "small muted", style: "margin:0 6px 8px" }, "The AI can hand simple jobs (summaries, rewrites, commit messages) to these through the ask_cheap_model tool. They are tried from the top; one that is rate limited rests and the next is used. Keys stay on this computer."),
+      d.providers.length
+        ? h("div", { class: "group" }, ...d.providers.map((p, i) => {
+            const resting = p.cooldownUntil > Date.now();
+            const status = h("span", { class: "small muted" }, resting ? "resting" : p.enabled ? (p.hasKey || p.baseUrl.startsWith("http://") ? "ready" : "no key") : "off");
+            return h("div", { class: "row prov-row", "data-id": p.id },
+              h("div", { class: "grow" }, h("div", { class: "title" }, p.name), h("div", { class: "sub" }, `${p.model}${p.keyHint ? ` · key ${p.keyHint}` : ""}`)),
+              status,
+              h("button", { class: "icon-btn sm", title: "Move up", disabled: i === 0, onclick: () => act({ action: "move", id: p.id, dir: -1 }) }, "↑"),
+              h("button", { class: "icon-btn sm", title: "Test", onclick: async () => {
+                status.textContent = "testing…";
+                const r = await api("/api/providers", { action: "test", id: p.id }).catch((e) => ({ ok: false, error: e.message }));
+                status.textContent = r.ok ? `ok · ${r.ms} ms` : "failed";
+                if (!r.ok) toast(r.error, true);
+              } }, "Test"),
+              h("button", { class: "icon-btn sm", title: "Remove", onclick: () => confirm(`Remove ${p.name}?`) && act({ action: "remove", id: p.id }) }, "×"));
+          }))
+        : h("p", { class: "small muted", style: "margin:0 6px 8px" }, "None yet. Pick one below; most have a free plan."),
+      providerForm(d),
+      h("div", { class: "field" }, h("label", {}, `Web search key (Brave Search API, free plan)${d.hasSearchKey ? " · saved" : ""}`),
+        (() => {
+          const k = h("input", { class: "input", type: "password", placeholder: d.hasSearchKey ? "Saved. Type a new one to replace" : "Optional: without it web_search uses DuckDuckGo", autocomplete: "off" });
+          const save = h("button", { class: "btn sm", onclick: () => act({ action: "search-key", key: k.value }) }, "Save");
+          return h("div", { style: "display:flex;gap:6px" }, k, save);
+        })()),
+    );
+  };
+  const act = (body) => api("/api/providers", body).then((d) => (paint(d), toast("Saved"))).catch((e) => toast(e.message, true));
+  function providerForm(d) {
+    const pick = h("select", { class: "input", "aria-label": "Provider" }, ...d.presets.map((p) => h("option", { value: p.id }, p.name)), h("option", { value: "custom" }, "Other (OpenAI-compatible)…"));
+    const url = h("input", { class: "input", placeholder: "https://…/v1", "aria-label": "Address" });
+    const model = h("input", { class: "input", placeholder: "model id", "aria-label": "Model" });
+    const key = h("input", { class: "input", type: "password", placeholder: "API key", autocomplete: "off", "aria-label": "API key" });
+    const fill = () => {
+      const p = d.presets.find((x) => x.id === pick.value);
+      url.value = p ? p.baseUrl : "";
+      model.value = p ? p.model : "";
+      url.disabled = !!p;
+      key.placeholder = p?.id === "ollama" ? "No key needed" : "API key";
+    };
+    pick.addEventListener("change", fill);
+    fill();
+    const add = h("button", { class: "btn", onclick: () => {
+      const id = pick.value === "custom" ? (() => { try { return `c-${new URL(url.value).hostname.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 30); } catch { return "custom"; } })() : pick.value;
+      const name = pick.value === "custom" ? (() => { try { return new URL(url.value).host; } catch { return "Custom"; } })() : undefined;
+      act({ provider: { id, name, baseUrl: url.value, model: model.value, apiKey: key.value } });
+    } }, iconEl("plus"), "Add or update");
+    return h("div", { class: "field" }, h("label", {}, "Add a provider"), h("div", { class: "prov-form" }, pick, url, model, key, add));
+  }
+  api("/api/providers").then(paint).catch(() => box.replaceChildren());
+  return box;
+}
 
 // ---------------------------------------------------------------- tabs + editor
 let editor = null;
