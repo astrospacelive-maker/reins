@@ -10,7 +10,7 @@ import { HOME } from "./db.js";
 import { countTokens } from "./tokens.js";
 
 export interface Provider { id: string; name: string; baseUrl: string; model: string; apiKey?: string; enabled: boolean }
-interface Store { providers: Provider[]; searchKey?: string }
+interface Store { providers: Provider[]; searchKey?: string; autoFallback?: boolean }
 
 /** Known providers with a free tier. The user adds a key; Reins does the rest. */
 export const PRESETS: Omit<Provider, "apiKey" | "enabled">[] = [
@@ -27,7 +27,7 @@ function load(): Store {
   try {
     if (existsSync(file())) {
       const s = JSON.parse(readFileSync(file(), "utf8")) as Store;
-      return { providers: Array.isArray(s.providers) ? s.providers : [], searchKey: s.searchKey };
+      return { providers: Array.isArray(s.providers) ? s.providers : [], searchKey: s.searchKey, autoFallback: s.autoFallback === true };
     }
   } catch {
     /* a broken file is treated as empty */
@@ -62,6 +62,7 @@ export function listProviders() {
     providers: s.providers.map((p) => ({ ...p, apiKey: undefined, hasKey: !!p.apiKey, keyHint: mask(p.apiKey), cooldownUntil: cooldown.get(p.id) ?? 0 })),
     presets: PRESETS,
     hasSearchKey: !!(s.searchKey || process.env.REINS_BRAVE_KEY),
+    autoFallback: s.autoFallback === true,
   };
 }
 
@@ -107,6 +108,21 @@ export function setSearchKey(key: string): void {
   save(s);
 }
 
+/** "Always allow": when Claude's limit is reached, chats switch to a free model without asking. */
+export function setAutoFallback(on: boolean): void {
+  const s = load();
+  s.autoFallback = on;
+  save(s);
+}
+export const autoFallback = (): boolean => load().autoFallback === true;
+
+/** The provider a fallback would use first: the first one switched on and not resting. */
+export function nextProvider(): { id: string; name: string; model: string } | null {
+  const now = Date.now();
+  const p = load().providers.find((x) => x.enabled && (cooldown.get(x.id) ?? 0) <= now);
+  return p ? { id: p.id, name: p.name, model: p.model } : null;
+}
+
 export const searchKey = (): string | undefined => process.env.REINS_BRAVE_KEY || load().searchKey;
 
 // provider id -> time until which it is skipped (rate limited or failing)
@@ -135,10 +151,10 @@ async function callOne(p: Provider, messages: { role: string; content: string }[
 }
 
 /** Tries each enabled provider in order. Rate limits and outages put a provider aside for a while. */
-export async function askCheap(prompt: string, opts: { system?: string; maxTokens?: number } = {}): Promise<CheapAnswer> {
+export async function askCheap(prompt: string, opts: { system?: string; maxTokens?: number; history?: { role: "user" | "assistant"; content: string }[] } = {}): Promise<CheapAnswer> {
   const list = load().providers.filter((p) => p.enabled);
   if (!list.length) throw new Error("No free model is set up. Add a provider key in Reins: Settings > Free models.");
-  const messages = [...(opts.system ? [{ role: "system", content: opts.system }] : []), { role: "user", content: prompt }];
+  const messages = [...(opts.system ? [{ role: "system", content: opts.system }] : []), ...(opts.history ?? []), { role: "user", content: prompt }];
   const tried: string[] = [];
   const now = Date.now();
   for (const p of list) {

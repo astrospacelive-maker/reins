@@ -688,6 +688,12 @@ function freeModelsSection() {
           }))
         : h("p", { class: "small muted", style: "margin:0 6px 8px" }, "None yet. Pick one below; most have a free plan."),
       providerForm(d),
+      h("div", { class: "field" }, h("label", {}, "When Claude's usage limit is reached"),
+        (() => {
+          const sel = h("select", { class: "input", id: "autoFallback" }, h("option", { value: "ask", selected: !d.autoFallback }, "Ask me before using a free model"), h("option", { value: "auto", selected: d.autoFallback }, "Switch to a free model by itself"));
+          sel.addEventListener("change", () => act({ action: "auto-fallback", on: sel.value === "auto" }));
+          return sel;
+        })()),
       h("div", { class: "field" }, h("label", {}, `Web search key (Brave Search API, free plan)${d.hasSearchKey ? " · saved" : ""}`),
         (() => {
           const k = h("input", { class: "input", type: "password", placeholder: d.hasSearchKey ? "Saved. Type a new one to replace" : "Optional: without it web_search uses DuckDuckGo", autocomplete: "off" });
@@ -1416,7 +1422,8 @@ function createChat(container, opts = {}) {
   function footer(ev) {
     const bits = [];
     if (ev.duration_ms) bits.push(`${(ev.duration_ms / 1000).toFixed(1)}s`);
-    if (typeof ev.total_cost_usd === "number") bits.push(`$${ev.total_cost_usd.toFixed(4)}`);
+    if (ev.reins_fallback?.model) bits.push(`free model ${ev.reins_fallback.model}`);
+    else if (typeof ev.total_cost_usd === "number") bits.push(`$${ev.total_cost_usd.toFixed(4)}`);
     const u = ev.usage || {};
     if (u.input_tokens || u.output_tokens) bits.push(`${fmt((u.input_tokens || 0) + (u.cache_read_input_tokens || 0))} in · ${fmt(u.output_tokens || 0)} out`);
     if (bits.length) add(h("div", { class: "chat-foot" }, bits.join("  ·  ")));
@@ -1445,6 +1452,35 @@ function createChat(container, opts = {}) {
   function notice(kind, title, text, action) {
     add(h("div", { class: `chat-note ${kind}` }, iconEl(kind === "bad" ? "lock" : "shield"), h("div", { class: "grow" }, h("b", {}, title), text ? h("div", { class: "small" }, text) : ""), action || ""));
   }
+  function resetTime(ms) {
+    const d = new Date(ms);
+    const sameDay = d.toDateString() === new Date().toDateString();
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (sameDay ? "" : ` ${d.toLocaleDateString([], { weekday: "short" })}`);
+  }
+  // Claude's usage limit: ask before a free model takes over.
+  function limitCard(m) {
+    setBusy(false);
+    const when = m.until ? `It resets at ${resetTime(m.until)}.` : "It resets later.";
+    if (!m.provider) {
+      return notice("warn", "Claude's usage limit is reached", `${when} To keep working meanwhile, add a free model in Settings > Free models; the chat will then offer it.`,
+        h("button", { class: "btn", type: "button", onclick: () => showView("settings") }, "Open Settings"));
+    }
+    const answer = (decision) => {
+      ctl({ t: "fallback", decision });
+      card.replaceWith(h("div", { class: `chat-answer${decision === "no" ? " no" : ""}` }, iconEl(decision === "no" ? "x" : "check"),
+        decision === "no" ? "You chose to wait for Claude" : decision === "always" ? `You allowed free models whenever Claude's limit is reached` : `You allowed ${m.provider.name} for now`));
+    };
+    const card = h("div", { class: "chat-approve limit", role: "group", "aria-label": "Claude usage limit" },
+      h("div", { class: "q" }, iconEl("shield"), h("span", {}, `Claude's usage limit is reached. Continue with the free model ${m.provider.name}?`)),
+      h("div", { class: "small muted", style: "margin:2px 0 8px" }, `${when} ${m.provider.name} · ${m.provider.model} answers your last message and the next ones from this conversation. It cannot open or change files. The chat goes back to Claude when the limit resets.`),
+      h("div", { class: "btns" },
+        h("button", { class: "btn primary", type: "button", onclick: () => answer("once") }, "Allow"),
+        h("button", { class: "btn", type: "button", onclick: () => answer("always") }, "Always allow"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => answer("no") }, "Wait for Claude")),
+    );
+    add(card);
+    card.querySelector(".btn.primary").focus({ preventScroll: true });
+  }
   function signIn() {
     const term = newSession("claude", true, "terminal");
     if (term) toast("Type /login in this terminal, sign in in your browser, then come back to the chat tab.");
@@ -1457,6 +1493,19 @@ function createChat(container, opts = {}) {
     if (m.t === "approve") return replay ? null : approveCard(m);
     if (m.t === "supervisor") return notice("bad", "Reins stopped this", m.reason);
     if (m.t === "auth") return setBusy(false), notice("warn", "Sign in to Claude first", "Claude Code needs your Claude account or an API key once on this computer.", h("button", { class: "btn primary", type: "button", onclick: signIn }, "Sign in"));
+    if (m.t === "working") return replay ? null : setBusy(true);
+    if (m.t === "limit") return replay ? null : limitCard(m);
+    if (m.t === "fallback") {
+      if (replay) return;
+      t.fallback = m.on ? m.provider : null;
+      renderChatChips();
+      if (m.on) {
+        setBusy(true);
+        const back = h("button", { class: "btn", type: "button", onclick: () => ctl({ t: "fallback", decision: "off" }) }, "Back to Claude");
+        return notice("warn", `Using the free model ${m.provider.name} · ${m.provider.model}`, `${m.auto ? "You chose to always switch when Claude's limit is reached. " : ""}It can answer and write code but cannot open or change your files.${m.until ? ` Claude is back at ${resetTime(m.until)}; the chat switches back by itself.` : ""}`, back);
+      }
+      return notice("ok", m.reason === "reset" ? "Claude is back" : "Back to Claude", m.reason === "reset" ? "Claude's limit has reset, so this message goes to Claude." : "");
+    }
     if (m.t === "exit") {
       setBusy(false);
       if (m.err === "notfound") return installSheet("claude");
@@ -1480,7 +1529,7 @@ function createChat(container, opts = {}) {
     } else if (ev.type === "result") {
       setBusy(false);
       closeSteps();
-      if (ev.is_error && !/log ?in|api key/i.test(ev.result || "")) notice("bad", "Claude could not finish", String(ev.result || ev.subtype || "").slice(0, 400));
+      if (ev.is_error && !/log ?in|api key/i.test(ev.result || "")) notice("bad", ev.reins_fallback ? "The free model could not answer" : "Claude could not finish", String(ev.result || ev.subtype || "").slice(0, 400));
       if (!ev.is_error || ev.total_cost_usd) footer(ev);
     }
   }
@@ -1554,7 +1603,7 @@ function renderChatChips() {
   composer.placeholder = stop ? "Queue another message…" : "Ask in your own words.  @ file   / commands";
   if (!chat) return;
   $("#modeChip").replaceChildren(iconEl(MODE_ICON[t.mode]), MODE_SHORT[t.mode]);
-  const name = t.model === "default" ? t.modelName || "Default" : CHAT_MODELS.find((m) => m[0] === t.model)?.[1] || t.model;
+  const name = t.fallback ? `Free · ${t.fallback.name}` : t.model === "default" ? t.modelName || "Default" : CHAT_MODELS.find((m) => m[0] === t.model)?.[1] || t.model;
   const eff = EFFORTS.find((e) => e[0] === t.effort)?.[1];
   $("#modelChip").replaceChildren(h("span", {}, name), t.effort ? h("span", { class: "muted" }, eff) : "");
 }

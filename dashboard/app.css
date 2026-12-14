@@ -783,6 +783,7 @@ kbd {
 .chat-note svg { width: 16px; height: 16px; }
 .chat-note.bad { border-color: color-mix(in srgb, var(--red) 35%, var(--border)); } .chat-note.bad svg { color: var(--red); }
 .chat-note.warn svg { color: var(--amber); }
+.chat-note.ok svg { color: var(--green); }
 .chat-note .small { color: var(--text-2); word-break: break-word; }
 .chat-foot { align-self: flex-start; padding-left: 20px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .chat-working { display: flex; align-items: center; gap: 8px; padding-left: 2px; color: var(--text-2); font-size: 12px; }

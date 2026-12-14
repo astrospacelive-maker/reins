@@ -41,6 +41,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     out({ type: "result", subtype: "success", is_error: false, result: md, total_cost_usd: 0.004, duration_ms: 2100, usage: { input_tokens: 900, output_tokens: 300 } });
     continue;
   }
+  if (/limit/i.test(text)) {
+    out({ type: "result", subtype: "success", is_error: true, result: "Claude AI usage limit reached|" + Math.floor(Date.now() / 1000 + 3600), total_cost_usd: 0 });
+    continue;
+  }
   if (/login/i.test(text)) {
     out({ type: "result", subtype: "success", is_error: true, result: "Invalid API key · Please run /login", total_cost_usd: 0 });
     continue;

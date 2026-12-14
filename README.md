@@ -181,6 +181,12 @@ any OpenAI-compatible address. They are tried from the top; one that answers "ra
 is used. Keys are stored in `~/.reins/providers.json` (owner-only) and the browser only ever sees `sk-…1234`.
 Provider addresses must be https, except on this computer.
 
+**When Claude's usage limit is reached**, the chat asks: *continue with the free model Groq?* with
+**Allow**, **Always allow** and **Wait for Claude**. Nothing is sent before you answer. The free model gets the
+conversation (text only) and answers your unanswered message and the next ones; it cannot open or change files,
+and messages that contain a key are not sent. When the limit resets the chat goes back to Claude by itself, or
+press **Back to Claude**. Settings > Free models can switch automatically instead of asking.
+
 ### Supervisor rules
 
 A checkpoint is a **strike** when the action uses something you forbade, touches files outside the allowed paths,
@@ -272,6 +278,7 @@ Credits for the projects whose ideas Reins learned from, and the software it use
 - **Xavfsizlik skaneri**: skill, kengaytma va veb-sahifalarda AI'ni boshqarib olishga urinish, yashirin matn, ma'lumot o'g'irlash yoki xavfli kod bo'lsa, ularni to'xtatadi.
 - **Kod xaritasi**: AI butun faylni o'qish o'rniga qayerda nima borligini ko'radi va faqat kerakli qatorlarni o'qiydi, shuning uchun tokenlar ancha kam ketadi.
 - **Veb o'qish**: AI ochiq sahifalarni xavfsiz o'qiydi; sizning kompyuteringiz va lokal tarmoqqa kira olmaydi.
+- **Claude limiti tugasa**: chat "bepul modelda davom etaymi?" deb so'raydi (Ruxsat / Doim ruxsat / Claude'ni kutish). Limit tiklanganda o'zi Claude'ga qaytadi.
 - **Bepul modellar**: oddiy ishlar (qisqartirish, qayta yozish, commit xabari) Groq, Gemini, OpenRouter yoki Ollama kabi bepul modellarga yuboriladi.
 - **Xavfsizlik**: faqat shu kompyuterda ishlaydi, kirish authenticator ilovasidagi 2FA kodi bilan, fayllarga kirish loyiha papkasi bilan cheklangan.
 

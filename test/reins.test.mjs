@@ -736,3 +736,108 @@ test("router: free models in order, rate-limited ones skipped, keys stay private
   const web = await import("../dist/web.js");
   assert.deepEqual(web.parseBraveResults({ web: { results: [{ title: "A <strong>b</strong>", url: "https://a.dev/", description: "x &amp; y" }, { title: "bad", url: "javascript:alert(1)" }] } }), [{ title: "A b", url: "https://a.dev/", snippet: "x & y" }]);
 });
+
+test("chat: when Claude's limit is reached the user is asked, then a free model answers with the conversation", async () => {
+  const { WebSocket } = await import("ws");
+  const { limitInfo } = await import("../dist/chat.js");
+  const router = await import("../dist/router.js");
+  const now = new Date(2026, 0, 5, 10, 0).getTime();
+  assert.equal(limitInfo("Claude AI usage limit reached|1767610800").until, 1767610800000);
+  assert.equal(new Date(limitInfo("5-hour limit reached ∙ resets 3pm", now).until).getHours(), 15);
+  assert.equal(new Date(limitInfo("You've hit your limit · resets 9am (Europe/Paris)", now).until).getDate(), 6, "a time already past means tomorrow");
+  assert.equal(limitInfo("Rate limit exceeded").until, 0);
+  assert.equal(limitInfo("Invalid API key · Please run /login"), null);
+  assert.equal(limitInfo("All 12 tests pass"), null);
+
+  const seen = [];
+  const fake = http.createServer(async (q, r) => {
+    let b = "";
+    for await (const c of q) b += c;
+    const j = JSON.parse(b);
+    seen.push(j.messages);
+    r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: `free answer ${seen.length}` } }], usage: { prompt_tokens: 40, completion_tokens: 5 } }));
+  });
+  await new Promise((ok) => fake.listen(0, "127.0.0.1", ok));
+  process.env.REINS_CLAUDE_BIN = join(ROOT, "test", "fixtures", "fake-claude.mjs");
+  for (const t of sup.listTasks(200)) if (t.status === "active" || t.status === "locked") sup.adminSetStatus(t.id, "done");
+  const port = await freePort();
+  await startHttp({ port, dir: mkdtempSync(join(tmpdir(), "reins-limit-")) });
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+  const open = async () => {
+    const c = new WebSocket(`ws://127.0.0.1:${port}/ws/chat?mode=ask`, { headers: { Origin: `http://127.0.0.1:${port}`, Cookie: cookie } });
+    const msgs = [];
+    const waiters = [];
+    c.on("message", (d) => {
+      const m = JSON.parse(String(d));
+      msgs.push(m);
+      for (const w of [...waiters]) if (w.ok(m)) (waiters.splice(waiters.indexOf(w), 1), w.res(m));
+    });
+    const until = (ok, from = 0) => { const hit = msgs.slice(from).find(ok); return hit ? Promise.resolve(hit) : new Promise((res) => waiters.push({ ok, res })); };
+    await until((m) => m.t === "ready");
+    return { c, msgs, until };
+  };
+  try {
+    // No free model set up: the user is told how to add one.
+    let s = await open();
+    s.c.send(JSON.stringify({ t: "send", text: "hit the limit" }));
+    const none = await s.until((m) => m.t === "limit");
+    assert.equal(none.provider, null);
+    assert.ok(none.until > Date.now());
+    assert.ok(!s.msgs.some((m) => m.t === "ev" && m.ev.is_error), "the limit is a question, not an error");
+    s.c.close();
+
+    router.saveProvider({ id: "local-free", name: "Local free", baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: "tiny" });
+    s = await open();
+    s.c.send(JSON.stringify({ t: "send", text: "run the tests" }));
+    const ask = await s.until((m) => m.t === "approve");
+    s.c.send(JSON.stringify({ t: "approval", id: ask.id, decision: "allow" }));
+    await s.until((m) => m.t === "ev" && m.ev.type === "result");
+    s.c.send(JSON.stringify({ t: "send", text: "now hit the limit" }));
+    const q = await s.until((m) => m.t === "limit");
+    assert.deepEqual(q.provider, { id: "local-free", name: "Local free", model: "tiny" });
+    assert.equal(seen.length, 0, "nothing goes to the free model before the user allows it");
+
+    s.c.send(JSON.stringify({ t: "fallback", decision: "once" }));
+    await s.until((m) => m.t === "fallback" && m.on);
+    const a1 = await s.until((m) => m.t === "ev" && m.ev.type === "result" && m.ev.reins_fallback);
+    assert.equal(a1.ev.result, "free answer 1");
+    assert.equal(seen[0].at(-1).content, "now hit the limit", "the unanswered message is answered");
+    assert.ok(seen[0].some((x) => x.role === "assistant" && x.content.includes("All 12 tests pass")), "the conversation goes along");
+    assert.match(seen[0][0].content, /cannot read, edit or create files/);
+
+    const n = s.msgs.length;
+    s.c.send(JSON.stringify({ t: "send", text: "and what next?" }));
+    await s.until((m) => m.t === "ev" && m.ev.type === "result", n);
+    assert.equal(seen.length, 2, "later messages go to the free model too");
+    assert.ok(seen[1].some((x) => x.role === "assistant" && x.content === "free answer 1"));
+
+    s.c.send(JSON.stringify({ t: "send", text: "my key ghp_" + "b".repeat(36) }));
+    const leak = await s.until((m) => m.t === "ev" && m.ev.is_error && m.ev.reins_fallback);
+    assert.match(leak.ev.result, /secret key/);
+    assert.equal(seen.length, 2, "secrets are not sent");
+
+    s.c.send(JSON.stringify({ t: "fallback", decision: "off" }));
+    await s.until((m) => m.t === "fallback" && !m.on);
+    s.c.close();
+
+    // "Always allow" is remembered: the next limit switches without asking.
+    s = await open();
+    s.c.send(JSON.stringify({ t: "send", text: "limit again" }));
+    await s.until((m) => m.t === "limit");
+    s.c.send(JSON.stringify({ t: "fallback", decision: "always" }));
+    await s.until((m) => m.t === "ev" && m.ev.reins_fallback && m.ev.type === "result");
+    s.c.close();
+    assert.equal(router.listProviders().autoFallback, true);
+    s = await open();
+    s.c.send(JSON.stringify({ t: "send", text: "limit once more" }));
+    const auto = await s.until((m) => m.t === "fallback" && m.on);
+    assert.equal(auto.auto, true);
+    assert.ok(!s.msgs.some((m) => m.t === "limit"));
+    await s.until((m) => m.t === "ev" && m.ev.reins_fallback && m.ev.type === "result");
+    s.c.close();
+  } finally {
+    router.setAutoFallback(false);
+    router.removeProvider("local-free");
+    fake.close();
+  }
+});

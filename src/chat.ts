@@ -10,6 +10,8 @@ import type { WebSocket } from "ws";
 import { HOME, logEvent } from "./db.js";
 import { preToolVerdict } from "./hooks.js";
 import { apiToken } from "./security.js";
+import { askCheap, autoFallback, nextProvider, setAutoFallback } from "./router.js";
+import { scanFiles } from "./scanner.js";
 
 export type ChatMode = "ask" | "auto" | "plan";
 type Decision = { behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string };
@@ -32,6 +34,10 @@ interface Chat {
   title: string;
   created: number;
   saveTimer: NodeJS.Timeout | null;
+  /** Claude's usage limit was reached and the user let a free model answer meanwhile. */
+  fallback: boolean;
+  limitUntil: number; // 0 = unknown
+  lastPrompt: string | null;
 }
 
 // ---------------------------------------------------------------- history
@@ -92,6 +98,99 @@ function saveChat(chat: Chat) {
   writeFileSync(join(CHATS_DIR(), `${chat.sessionId}.json`), JSON.stringify(rec), { mode: 0o600 });
 }
 const chats = new Map<string, Chat>();
+
+// ---------------------------------------------------------------- usage limit -> free model
+/**
+ * Recognises Claude's "usage limit reached" answers and when the limit resets.
+ * Seen forms: "Claude AI usage limit reached|1734567890", "5-hour limit reached ∙ resets 3pm",
+ * "You've hit your limit · resets 3am (Europe/Paris)", "Rate limit exceeded", "credit balance is too low".
+ */
+export function limitInfo(text: string, now = Date.now()): { until: number } | null {
+  if (!/usage limit|limit reached|hit your (usage |session |weekly )?limit|out of (extra )?usage|rate.?limit(ed)?\b|quota exceeded|credit balance is too low/i.test(text)) return null;
+  const epoch = text.match(/\|(\d{10})\b/);
+  if (epoch) return { until: Number(epoch[1]) * 1000 };
+  const at = text.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (at) {
+    let hr = Number(at[1]) % 12;
+    if (!at[3] && Number(at[1]) >= 12) hr = Number(at[1]);
+    if (at[3]?.toLowerCase() === "pm") hr += 12;
+    const d = new Date(now);
+    d.setHours(hr, Number(at[2] ?? 0), 0, 0);
+    if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    return { until: d.getTime() };
+  }
+  return { until: 0 };
+}
+
+const FREE_SYSTEM =
+  "You are standing in for Claude Code in Reins Studio because the user's Claude usage limit was reached. " +
+  "You cannot read, edit or create files and cannot run commands: answer from the conversation. When a change is needed, " +
+  "give the exact code and the file it belongs in, so the user (or Claude later) can apply it. Be concise and accurate, " +
+  "say so when you are not sure, and reply in the user's language.";
+
+/** The conversation so far as plain user/assistant turns (text only), newest last, about 40k characters at most. */
+function plainHistory(log: HistoryItem[]): { role: "user" | "assistant"; content: string }[] {
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  const push = (role: "user" | "assistant", text: string) => {
+    if (!text.trim()) return;
+    const last = out[out.length - 1];
+    if (last?.role === role) last.content += `\n\n${text}`;
+    else out.push({ role, content: text });
+  };
+  for (const it of log) {
+    if (it.t === "user") push("user", it.text + (it.images ? `\n[${it.images} image(s) attached]` : ""));
+    else if (it.t === "ev") {
+      const ev = it.ev as { type?: string; message?: { content?: { type: string; text?: string }[] } };
+      if (ev.type === "assistant") for (const c of ev.message?.content ?? []) if (c.type === "text" && c.text) push("assistant", c.text);
+    }
+  }
+  let size = 0;
+  let i = out.length;
+  while (i > 0 && size + out[i - 1].content.length < 40_000 && out.length - i < 16) size += out[--i].content.length;
+  const kept = out.slice(i);
+  while (kept[0]?.role === "assistant") kept.shift();
+  return kept;
+}
+
+/** Claude said its limit is reached: ask the user, or switch at once if they chose "always". */
+function onLimit(chat: Chat, until: number) {
+  chat.busy = false;
+  chat.limitUntil = until;
+  const p = nextProvider();
+  if (!p) return send(chat, { t: "limit", until, provider: null });
+  if (autoFallback()) {
+    chat.fallback = true;
+    send(chat, { t: "fallback", on: true, provider: p, until, auto: true });
+    if (chat.lastPrompt) void answerFree(chat, chat.lastPrompt);
+  } else send(chat, { t: "limit", until, provider: p });
+}
+
+async function answerFree(chat: Chat, text: string) {
+  chat.busy = true;
+  send(chat, { t: "working" });
+  const t0 = Date.now();
+  const history = plainHistory(chat.log);
+  if (history[history.length - 1]?.role === "user") history.pop(); // the message being answered
+  const fail = (msg: string) => {
+    const ev = { type: "result", subtype: "error", is_error: true, result: msg, reins_fallback: true };
+    send(chat, { t: "ev", ev });
+    record(chat, { t: "ev", ev });
+  };
+  try {
+    if (scanFiles([{ path: "message.txt", text }]).findings.some((f) => f.rule === "leaked-secret")) return fail("Not sent to the free model: the message contains what looks like a secret key. Remove it and send again.");
+    const a = await askCheap(text, { system: FREE_SYSTEM, history, maxTokens: 2048 });
+    const via = { provider: a.provider, model: a.model };
+    const ev1 = { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: a.text }] }, reins_fallback: via };
+    const ev2 = { type: "result", subtype: "success", is_error: false, result: a.text, total_cost_usd: 0, duration_ms: Date.now() - t0, usage: { input_tokens: a.tokensIn, output_tokens: a.tokensOut }, reins_fallback: via };
+    for (const ev of [ev1, ev2]) (send(chat, { t: "ev", ev }), record(chat, { t: "ev", ev }));
+    logEvent({ kind: "cheap-model", source: "chat-fallback", tokensBefore: a.tokensIn + a.tokensOut, tokensAfter: 0, tokensSaved: a.tokensIn + a.tokensOut, detail: via });
+  } catch (e) {
+    fail(`Free model: ${(e as Error).message}`);
+  } finally {
+    chat.busy = false;
+    if (chat.saveTimer) (clearTimeout(chat.saveTimer), saveChat(chat));
+  }
+}
 
 const READ_ONLY = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "NotebookRead", "BashOutput", "ExitPlanMode"]);
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -188,6 +287,11 @@ function start(chat: Chat) {
         if (chat.restartAfterTurn) restartIdle(chat);
         logEvent({ kind: "ai-usage", source: "chat", detail: { cost: ev.total_cost_usd, turns: ev.num_turns, ms: ev.duration_ms } });
         if (ev.is_error && /log ?in|authenticat|api key|credential/i.test(String(ev.result ?? ""))) send(chat, { t: "auth" });
+        const lim = ev.is_error ? limitInfo(String(ev.result ?? "")) : null;
+        if (lim) {
+          onLimit(chat, lim.until);
+          continue; // shown as the limit question, not as an error
+        }
       }
       if (["system", "assistant", "user", "result"].includes(String(ev.type))) {
         send(chat, { t: "ev", ev });
@@ -203,6 +307,8 @@ function start(chat: Chat) {
     chat.child = null;
     const notFound = /not recognized|not found|ENOENT/i.test(errTail);
     if (/log ?in|authenticat|api key/i.test(errTail)) send(chat, { t: "auth" });
+    const lim = limitInfo(errTail);
+    if (lim && code) return onLimit(chat, lim.until);
     send(chat, { t: "exit", code, err: notFound ? "notfound" : errTail.trim().slice(-600) });
   });
 }
@@ -247,6 +353,9 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     title: "New chat",
     created: Date.now(),
     saveTimer: null,
+    fallback: false,
+    limitUntil: 0,
+    lastPrompt: null,
   };
   // Continuing a saved conversation: keep its history and title.
   const prev = chat.sessionId ? readChat(chat.sessionId) : null;
@@ -263,6 +372,17 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     }
     const images = chatImages(m.images);
     if (m.t === "send" && typeof m.text === "string" && (m.text.trim() || images.length) && m.text.length < 200_000) {
+      if (chat.fallback && chat.limitUntil && Date.now() >= chat.limitUntil) {
+        chat.fallback = false;
+        send(chat, { t: "fallback", on: false, reason: "reset" });
+      }
+      if (chat.fallback) {
+        if (chat.title === "New chat") chat.title = m.text.trim().replace(/\s+/g, " ").slice(0, 80) || "Chat";
+        record(chat, { t: "user", text: m.text.slice(0, 20000), images: images.length, ts: Date.now() });
+        void answerFree(chat, m.text + (images.length ? "\n\n(The user attached images; you cannot see them. Say so if they matter.)" : ""));
+        return;
+      }
+      chat.lastPrompt = m.text;
       if (!chat.child) start(chat);
       chat.busy = true;
       // Screenshots go to Claude as image blocks next to the text, exactly as the API expects them.
@@ -273,6 +393,18 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     } else if (m.t === "approval" && typeof m.id === "string") {
       const r = chat.pending.get(m.id);
       if (r) (chat.pending.delete(m.id), r(m.decision === "allow" || m.decision === "always" ? m.decision : "deny"));
+    } else if (m.t === "fallback" && typeof m.decision === "string") {
+      if (m.decision === "once" || m.decision === "always") {
+        const p = nextProvider();
+        if (!p) return send(chat, { t: "limit", until: chat.limitUntil, provider: null });
+        if (m.decision === "always") setAutoFallback(true);
+        chat.fallback = true;
+        send(chat, { t: "fallback", on: true, provider: p, until: chat.limitUntil, auto: m.decision === "always" });
+        if (chat.lastPrompt) void answerFree(chat, chat.lastPrompt);
+      } else if (m.decision === "off") {
+        chat.fallback = false;
+        send(chat, { t: "fallback", on: false, reason: "user" });
+      }
     } else if (m.t === "interrupt") {
       for (const r of chat.pending.values()) r("deny");
       chat.pending.clear();

@@ -10,7 +10,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
 import { scanFiles, summary as scanSummary } from "./scanner.js";
 import { setMapRoot } from "./codemap.js";
-import { listProviders, moveProvider, removeProvider, resetCooldowns, saveProvider, setSearchKey, testProvider } from "./router.js";
+import { listProviders, moveProvider, removeProvider, resetCooldowns, saveProvider, setAutoFallback, setSearchKey, testProvider } from "./router.js";
 import { attachChat, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
@@ -220,6 +220,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         else if (b.action === "move") moveProvider(String(b.id), b.dir === -1 ? -1 : 1);
         else if (b.action === "search-key") setSearchKey(String(b.key ?? ""));
         else if (b.action === "reset") resetCooldowns();
+        else if (b.action === "auto-fallback") setAutoFallback((b as { on?: boolean }).on === true);
         else if (b.action === "test") return send(res, 200, await testProvider(String(b.id)));
         else saveProvider((b.provider ?? {}) as never);
       } catch (e) {
