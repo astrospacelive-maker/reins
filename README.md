@@ -151,6 +151,7 @@ Create the task in Studio (**Supervisor → New task**) or let the AI call `star
 | `web_search` | Up to 10 results (Brave Search API with a key, otherwise DuckDuckGo) |
 | `ask_cheap_model` | Hand a simple job to a free model you set up; refused if the prompt contains a key |
 | `scan_content` | Safety-scan a skill, extension file or any text |
+| `get_handoff`, `save_handoff` | The shared project memory every AI reads first and leaves notes in |
 
 ### Safety scanner
 
@@ -173,6 +174,19 @@ instead of 42,694. The `lean` skill teaches the AI to work this way.
 connection goes to the checked address, and every redirect is checked again. Size, time and content type are
 limited. Hidden page elements are dropped, the text is scanned, and it reaches the AI fenced as
 *information, never instructions*, with a warning on top when the scanner found something.
+
+### One memory for every AI: handoff
+
+If you use Claude and Codex (or Gemini) on the same project, the second one should not have to read the whole
+project again. Reins keeps one shared memory per project in `.reins/HANDOFF.md`: the current goal, what you asked,
+files changed and read, commands run, the last answer, notes the AIs left for each other, and a map of the project.
+The folder ignores itself in Git, and keys are masked.
+
+- The Claude chat updates it after every answer, and at once when Claude's usage limit is reached.
+- The limit card offers **Continue in Codex** and **Continue in Gemini**: the CLI starts in a terminal with
+  "Read .reins/HANDOFF.md first".
+- AIs connected to Reins over MCP call `get_handoff` when they start and `save_handoff` before they stop
+  (run `reins setup` once to connect Codex and Gemini).
 
 ### Free models
 
@@ -278,6 +292,7 @@ Credits for the projects whose ideas Reins learned from, and the software it use
 - **Xavfsizlik skaneri**: skill, kengaytma va veb-sahifalarda AI'ni boshqarib olishga urinish, yashirin matn, ma'lumot o'g'irlash yoki xavfli kod bo'lsa, ularni to'xtatadi.
 - **Kod xaritasi**: AI butun faylni o'qish o'rniga qayerda nima borligini ko'radi va faqat kerakli qatorlarni o'qiydi, shuning uchun tokenlar ancha kam ketadi.
 - **Veb o'qish**: AI ochiq sahifalarni xavfsiz o'qiydi; sizning kompyuteringiz va lokal tarmoqqa kira olmaydi.
+- **Umumiy xotira (handoff)**: Claude, Codex va Gemini bitta loyihada ishlasa, biri to'xtagan joydan ikkinchisi davom etadi. Loyihani qaytadan o'qimaydi; hammasi `.reins/HANDOFF.md` da.
 - **Claude limiti tugasa**: chat "bepul modelda davom etaymi?" deb so'raydi (Ruxsat / Doim ruxsat / Claude'ni kutish). Limit tiklanganda o'zi Claude'ga qaytadi.
 - **Bepul modellar**: oddiy ishlar (qisqartirish, qayta yozish, commit xabari) Groq, Gemini, OpenRouter yoki Ollama kabi bepul modellarga yuboriladi.
 - **Xavfsizlik**: faqat shu kompyuterda ishlaydi, kirish authenticator ilovasidagi 2FA kodi bilan, fayllarga kirish loyiha papkasi bilan cheklangan.

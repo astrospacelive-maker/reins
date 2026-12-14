@@ -33,7 +33,7 @@ export function savings(): Savings {
         COALESCE(SUM(CASE WHEN kind='refine' THEN tokens_after END),0) AS ta,
         COALESCE(SUM(CASE WHEN kind='refine' THEN tokens_saved END),0) AS cs,
         SUM(kind IN ('block','strike')) AS blocked,
-        COALESCE(SUM(CASE WHEN kind IN ('codemap','partial-read','cheap-model') THEN tokens_saved END),0) AS lean,
+        COALESCE(SUM(CASE WHEN kind IN ('codemap','partial-read','cheap-model','handoff') THEN tokens_saved END),0) AS lean,
         SUM(kind='strike') AS strikes,
         COALESCE(SUM(CASE WHEN kind IN ('block','strike') THEN tokens_saved END),0) AS avoided
        FROM events`,

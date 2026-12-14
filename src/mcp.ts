@@ -14,10 +14,12 @@ import { countTokens } from "./tokens.js";
 import { fenceForModel, webRead, webSearch } from "./web.js";
 import { requestApproval } from "./chat.js";
 import { askCheap } from "./router.js";
+import { addNote, buildHandoff, writeHandoff } from "./handoff.js";
 
 export const VERSION = "0.1.0";
 
 const INSTRUCTIONS = `Reins keeps you efficient and on task for the user.
+0. Several AIs (Claude, Codex, Gemini...) may work on this project one after another. Start by calling get_handoff: it tells you what the others already learned and did, so you do not re-read the project. Before you stop, or when a long piece of work is done, call save_handoff with what you did and what is next.
 1. When the user's request is long or unclear, call refine_prompt and follow the brief it returns.
 2. Before opening files, call code_map (optionally with a folder or a query) and then read only the lines you need with read_lines or your own reader.
 3. Load the matching skill with get_skill before domain work (video, code, web-security, ...). Always follow get_skill("core").
@@ -32,7 +34,7 @@ const json = (data: unknown, isError = false): ToolResult => ({
   ...(isError ? { isError: true } : {}),
 });
 
-const ALWAYS_ALLOWED = new Set(["acknowledge_correction", "savings_report", "get_skill"]);
+const ALWAYS_ALLOWED = new Set(["acknowledge_correction", "savings_report", "get_skill", "get_handoff"]);
 
 /** One server instance per client connection, so verification is per connection. */
 export function createMcpServer(source: "mcp" = "mcp", chatId?: string): McpServer {
@@ -142,6 +144,41 @@ export function createMcpServer(source: "mcp" = "mcp", chatId?: string): McpServ
         const avoided = Math.min(Math.max(0, m.tokensAll - m.tokensMap), 4000);
         logEvent({ kind: "codemap", source, tokensBefore: m.tokensAll, tokensAfter: m.tokensMap, tokensSaved: avoided, detail: { files: m.files.length } });
         return json(`${m.files.length} files · map ${m.tokensMap} tokens instead of ${m.tokensAll}${m.truncated ? " · truncated" : ""}\n\n${m.text || "No source files found."}`);
+      }),
+  );
+
+  server.registerTool(
+    "get_handoff",
+    {
+      title: "What other AIs already did here",
+      description:
+        "Call this first in a project. The shared handoff that every AI working here reads and writes: the current goal, what the user asked, files changed and read, commands run, the last answer, notes left by other AIs (Claude, Codex, Gemini) and a map of the project. Continue from it instead of re-reading the whole project.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      guard("get_handoff", () => {
+        const root = getMapRoot();
+        writeHandoff(root);
+        const h = buildHandoff(root);
+        logEvent({ kind: "handoff", source, tokensBefore: h.tokensProject, tokensAfter: h.tokens, tokensSaved: Math.min(Math.max(0, h.tokensProject - h.tokens), 8000) });
+        return json(h.text);
+      }),
+  );
+
+  server.registerTool(
+    "save_handoff",
+    {
+      title: "Leave a note for the next AI",
+      description:
+        "Save a short handoff note for whichever AI works on this project next (it may be Codex or Gemini when the user's Claude limit runs out): what you did, what is left, which files matter, anything surprising. 2-10 lines. No secrets.",
+      inputSchema: { summary: z.string().min(10).max(4000), next: z.string().max(2000).optional() },
+    },
+    async ({ summary, next }) =>
+      guard("save_handoff", () => {
+        const agent = server.server.getClientVersion()?.name || "AI";
+        addNote(getMapRoot(), agent, next ? `${summary}\nNext: ${next}` : summary);
+        return json("Saved to .reins/HANDOFF.md. The next AI will start from it.");
       }),
   );
 

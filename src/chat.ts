@@ -12,6 +12,7 @@ import { preToolVerdict } from "./hooks.js";
 import { apiToken } from "./security.js";
 import { askCheap, autoFallback, nextProvider, setAutoFallback } from "./router.js";
 import { scanFiles } from "./scanner.js";
+import { recordWork, workFromChat } from "./handoff.js";
 
 export type ChatMode = "ask" | "auto" | "plan";
 type Decision = { behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string };
@@ -152,9 +153,19 @@ function plainHistory(log: HistoryItem[]): { role: "user" | "assistant"; content
   return kept;
 }
 
+/** Updates the project's shared handoff (.reins/HANDOFF.md) so another AI can continue from here. */
+function saveHandoff(chat: Chat, agent = "Claude Code") {
+  try {
+    if (chat.log.some((x) => x.t === "user")) recordWork(chat.cwd, workFromChat(agent, chat.log as never));
+  } catch {
+    /* the handoff is a help, never a reason for the chat to fail */
+  }
+}
+
 /** Claude said its limit is reached: ask the user, or switch at once if they chose "always". */
 function onLimit(chat: Chat, until: number) {
   chat.busy = false;
+  saveHandoff(chat);
   chat.limitUntil = until;
   const p = nextProvider();
   if (!p) return send(chat, { t: "limit", until, provider: null });
@@ -183,6 +194,7 @@ async function answerFree(chat: Chat, text: string) {
     const ev1 = { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: a.text }] }, reins_fallback: via };
     const ev2 = { type: "result", subtype: "success", is_error: false, result: a.text, total_cost_usd: 0, duration_ms: Date.now() - t0, usage: { input_tokens: a.tokensIn, output_tokens: a.tokensOut }, reins_fallback: via };
     for (const ev of [ev1, ev2]) (send(chat, { t: "ev", ev }), record(chat, { t: "ev", ev }));
+    saveHandoff(chat, `free model ${a.model}`);
     logEvent({ kind: "cheap-model", source: "chat-fallback", tokensBefore: a.tokensIn + a.tokensOut, tokensAfter: 0, tokensSaved: a.tokensIn + a.tokensOut, detail: via });
   } catch (e) {
     fail(`Free model: ${(e as Error).message}`);
@@ -292,6 +304,7 @@ function start(chat: Chat) {
           onLimit(chat, lim.until);
           continue; // shown as the limit question, not as an error
         }
+        if (!ev.is_error) setTimeout(() => saveHandoff(chat), 0);
       }
       if (["system", "assistant", "user", "result"].includes(String(ev.type))) {
         send(chat, { t: "ev", ev });

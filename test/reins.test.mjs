@@ -761,7 +761,9 @@ test("chat: when Claude's limit is reached the user is asked, then a free model 
   process.env.REINS_CLAUDE_BIN = join(ROOT, "test", "fixtures", "fake-claude.mjs");
   for (const t of sup.listTasks(200)) if (t.status === "active" || t.status === "locked") sup.adminSetStatus(t.id, "done");
   const port = await freePort();
-  await startHttp({ port, dir: mkdtempSync(join(tmpdir(), "reins-limit-")) });
+  const limitDir = mkdtempSync(join(tmpdir(), "reins-limit-"));
+  writeFileSync(join(limitDir, "README.md"), "# my-app\n");
+  await startHttp({ port, dir: limitDir });
   const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
   const open = async () => {
     const c = new WebSocket(`ws://127.0.0.1:${port}/ws/chat?mode=ask`, { headers: { Origin: `http://127.0.0.1:${port}`, Cookie: cookie } });
@@ -797,6 +799,13 @@ test("chat: when Claude's limit is reached the user is asked, then a free model 
     assert.deepEqual(q.provider, { id: "local-free", name: "Local free", model: "tiny" });
     assert.equal(seen.length, 0, "nothing goes to the free model before the user allows it");
 
+    const { readFileSync: rf, existsSync: ex } = await import("node:fs");
+    const hand = rf(join(limitDir, ".reins", "HANDOFF.md"), "utf8");
+    assert.match(hand, /now hit the limit/, "the limit saves the handoff for the next AI");
+    assert.match(hand, /Files already read: `README.md`/);
+    assert.match(hand, /`npm test`/);
+    assert.match(hand, /All 12 tests pass/);
+    assert.ok(ex(join(limitDir, ".reins", ".gitignore")));
     s.c.send(JSON.stringify({ t: "fallback", decision: "once" }));
     await s.until((m) => m.t === "fallback" && m.on);
     const a1 = await s.until((m) => m.t === "ev" && m.ev.type === "result" && m.ev.reins_fallback);
@@ -869,4 +878,57 @@ test("router: the strongest provider is tried first, and providers list their cu
     for (const id of ["gemini", "groq", "c-local", "ollama"]) router.removeProvider(id);
     fake.close();
   }
+});
+
+test("handoff: one shared memory per project, so the next AI does not re-read everything", async () => {
+  const ho = await import("../dist/handoff.js");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const proj = mkdtempSync(join(tmpdir(), "reins-handoff-"));
+  mkdirSync(join(proj, "src"));
+  writeFileSync(join(proj, "src", "auth.ts"), "export function login(user: string) {\n  return user;\n}\n" + "// x\n".repeat(300));
+  const log = [
+    { t: "user", text: "Fix the login bug" },
+    { t: "ev", ev: { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(proj, "src", "auth.ts") } }] } } },
+    { t: "ev", ev: { type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: join(proj, "src", "auth.ts") } }, { type: "tool_use", name: "Bash", input: { command: "npm test\necho more" } }] } } },
+    { t: "ev", ev: { type: "assistant", message: { content: [{ type: "text", text: "Fixed: login trims the name. Key sk-ant-" + "x".repeat(30) }] } } },
+  ];
+  const w = ho.workFromChat("Claude Code", log);
+  assert.deepEqual([w.requests, w.commands], [["Fix the login bug"], ["npm test"]]);
+  const text = ho.recordWork(proj, w);
+  assert.match(text, /Files changed: `src\/auth\.ts`/);
+  assert.match(text, /login\(user: string\):1/, "the project map is included");
+  assert.ok(!text.includes("sk-ant-x"), "keys are masked");
+  assert.equal(readFileSync(join(proj, ".reins", ".gitignore"), "utf8").trim().split("\n").pop(), "*", "the folder stays out of Git");
+  ho.addNote(proj, "codex", "Added a test for empty names. Next: refresh tokens.");
+  assert.match(readFileSync(join(proj, ".reins", "HANDOFF.md"), "utf8"), /\*\*codex\*\*.*refresh tokens/);
+
+  // Over MCP: any AI reads it first and leaves a note for the next one.
+  const port = await freePort();
+  await startHttp({ port, dir: proj });
+  for (const t of sup.listTasks(200)) if (t.status !== "done") sup.adminSetStatus(t.id, "done");
+  const client = new Client({ name: "codex-mcp-client", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sec.apiToken()}` } } }));
+  const got = (await client.callTool({ name: "get_handoff", arguments: {} })).content[0].text;
+  assert.match(got, /Fix the login bug/);
+  assert.match(got, /refresh tokens/);
+  await client.callTool({ name: "save_handoff", arguments: { summary: "Refresh tokens done in src/auth.ts", next: "update the docs" } });
+  assert.match(readFileSync(join(proj, ".reins", "HANDOFF.md"), "utf8"), /\*\*codex-mcp-client\*\*.*Refresh tokens done.*Next: update the docs/);
+  const { instructions } = client.getInstructions ? { instructions: client.getInstructions() } : { instructions: "" };
+  assert.match(instructions, /get_handoff/);
+  await client.close();
+
+  // "Continue in Codex": the terminal starts the CLI with the handoff prompt.
+  const { terminalsAvailable } = await import("../dist/terminal.js");
+  if (terminalsAvailable()) {
+    const { WebSocket } = await import("ws");
+    const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term?cli=codex&handoff=1`, { headers: { Origin: `http://127.0.0.1:${port}`, Cookie: cookie } });
+    let out = "";
+    ws.on("message", (d) => (out += String(d)));
+    const t0 = Date.now();
+    while (!out.includes("HANDOFF.md") && Date.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 200));
+    ws.close();
+    assert.match(out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r?\n/g, ""), /codex[^"]*"Continue the work in this project\. Read \.reins\/HANDOFF\.md first/);
+  }
+  assert.ok(existsSync(join(proj, ".reins", "HANDOFF.md")));
 });

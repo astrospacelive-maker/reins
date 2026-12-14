@@ -1161,7 +1161,7 @@ const agentName = (cli) => AGENTS.find((a) => a.cli === cli)?.name || "Shell";
 
 let termSeq = 0;
 /** Creates a terminal bound to one pseudo-terminal on the server. */
-function createTerm(container, cli = "") {
+function createTerm(container, cli = "", opts = {}) {
   const id = ++termSeq;
   const el = h("div", { class: "term" });
   container.append(el);
@@ -1178,7 +1178,7 @@ function createTerm(container, cli = "") {
   xterm.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => (/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(uri) && !uri.startsWith(location.origin) ? openPreview(uri) : window.open(uri, "_blank", "noopener"))));
   xterm.open(el);
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const sock = new WebSocket(`${proto}://${location.host}/ws/term${cli ? `?cli=${encodeURIComponent(cli)}` : ""}`);
+  const sock = new WebSocket(`${proto}://${location.host}/ws/term${cli ? `?cli=${encodeURIComponent(cli)}${opts.handoff ? "&handoff=1" : ""}` : ""}`);
   const t = { id, cli, title: cli ? agentName(cli) : "Shell", el, xterm, fit, sock, alive: true, started: Date.now() };
   sock.onmessage = (e) => xterm.write(e.data);
   sock.onclose = () => {
@@ -1473,13 +1473,23 @@ function createChat(container, opts = {}) {
     const sameDay = d.toDateString() === new Date().toDateString();
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (sameDay ? "" : ` ${d.toLocaleDateString([], { weekday: "short" })}`);
   }
+  // Another AI CLI continues from the shared handoff (.reins/HANDOFF.md) instead of re-reading the project.
+  function handoffButtons() {
+    return ["codex", "gemini"].filter((c) => cliReady(c)).map((c) => h("button", { class: "btn", type: "button", onclick: () => {
+      const s = newSession(c, false, "terminal", { handoff: true });
+      if (s) toast(`${agentName(c)} starts from .reins/HANDOFF.md: what Claude already learned and did.`);
+    } }, `Continue in ${agentName(c)}`));
+  }
   // Claude's usage limit: ask before a free model takes over.
   function limitCard(m) {
     setBusy(false);
     const when = m.until ? `It resets at ${resetTime(m.until)}.` : "It resets later.";
     if (!m.provider) {
-      return notice("warn", "Claude's usage limit is reached", `${when} To keep working meanwhile, add a free model in Settings > Free models; the chat will then offer it.`,
-        h("button", { class: "btn", type: "button", onclick: () => showView("settings") }, "Open Settings"));
+      const card = h("div", { class: "chat-approve limit", role: "group", "aria-label": "Claude usage limit" },
+        h("div", { class: "q" }, iconEl("shield"), h("span", {}, "Claude's usage limit is reached")),
+        h("div", { class: "small muted", style: "margin:2px 0 8px" }, `${when} Reins saved what Claude learned and did in .reins/HANDOFF.md, so another AI can continue without re-reading the project. Or add a free model in Settings > Free models.`),
+        h("div", { class: "btns" }, ...handoffButtons(), h("button", { class: "btn ghost", type: "button", onclick: () => showView("settings") }, "Open Settings")));
+      return add(card);
     }
     const answer = (decision) => {
       ctl({ t: "fallback", decision });
@@ -1493,6 +1503,7 @@ function createChat(container, opts = {}) {
         h("button", { class: "btn primary", type: "button", onclick: () => answer("once") }, "Allow"),
         h("button", { class: "btn", type: "button", onclick: () => answer("always") }, "Always allow"),
         h("button", { class: "btn ghost", type: "button", onclick: () => answer("no") }, "Wait for Claude")),
+      handoffButtons().length ? h("div", { class: "btns", style: "margin-top:6px" }, h("span", { class: "small muted", style: "align-self:center" }, "Or, with your files:"), ...handoffButtons()) : "",
     );
     add(card);
     card.querySelector(".btn.primary").focus({ preventScroll: true });
@@ -1789,7 +1800,7 @@ function newSession(cli, force = false, view = cli === "claude" ? localStorage.g
   const chat = cli === "claude" && view === "chat";
   if (!chat && !terminalsReady()) return;
   setDock(true);
-  const t = chat ? createChat($("#dockTerms"), chatOpts) : createTerm($("#dockTerms"), cli);
+  const t = chat ? createChat($("#dockTerms"), chatOpts) : createTerm($("#dockTerms"), cli, chatOpts);
   if (cli === "claude" && !chat) t.title = "Claude terminal";
   D.sessions.push(t);
   focusSession(t.id);

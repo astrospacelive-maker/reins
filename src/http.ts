@@ -388,7 +388,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (client) => attachTerminal(client, ws.root, url.searchParams.get("cli") ?? undefined));
+    wss.handleUpgrade(req, socket, head, (client) => attachTerminal(client, ws.root, url.searchParams.get("cli") ?? undefined, url.searchParams.get("handoff") === "1"));
   });
 
   return new Promise((resolveP, reject) => {

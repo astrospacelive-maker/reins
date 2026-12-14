@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { HANDOFF_PROMPT, writeHandoff } from "./handoff.js";
 import { delimiter, join } from "node:path";
 import { createRequire } from "node:module";
 import type { WebSocket } from "ws";
@@ -71,7 +72,7 @@ export function cliStatus(): Record<string, { installed: boolean; install: strin
  * Client -> server messages: {"t":"in","d":"..."} | {"t":"resize","c":80,"r":24}
  * Server -> client: raw terminal output as text frames.
  */
-export function attachTerminal(ws: WebSocket, cwd: string, startCli?: string): void {
+export function attachTerminal(ws: WebSocket, cwd: string, startCli?: string, handoff = false): void {
   if (!pty) {
     ws.send("\r\nTerminals need the optional node-pty module. Reinstall Reins with build tools available.\r\n");
     ws.close();
@@ -89,7 +90,10 @@ export function attachTerminal(ws: WebSocket, cwd: string, startCli?: string): v
   });
 
   if (startCli && AI_CLIS[startCli]) {
-    setTimeout(() => term.write(`${CLI_LAUNCH[startCli]}\r`), 600);
+    // "Continue in Codex": the CLI starts with the shared handoff instead of exploring the project again.
+    const prompt = handoff && startCli !== "aider" ? ` "${HANDOFF_PROMPT}"` : "";
+    if (handoff) writeHandoff(cwd);
+    setTimeout(() => term.write(`${CLI_LAUNCH[startCli]}${prompt}\r`), 600);
   }
 
   ws.on("message", (raw) => {
