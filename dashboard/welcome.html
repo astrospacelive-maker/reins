@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Welcome to Reins</title>
+  <link rel="icon" href="/brand/favicon.png" />
+  <link rel="stylesheet" href="/app.css" />
+  <link rel="stylesheet" href="/welcome.css" />
+  <script src="/theme.js"></script>
+</head>
+<body class="wl">
+  <div class="wl-sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <canvas class="wl-dust" id="dust" aria-hidden="true"></canvas>
+  <header class="wl-top">
+    <button class="wl-link" id="back" type="button" hidden>Back</button>
+    <span></span>
+    <button class="wl-link" id="skip" type="button">Skip intro</button>
+  </header>
+  <main class="wl-stage" id="stage" aria-live="polite"></main>
+  <nav class="wl-dots" id="dots" aria-label="Progress"></nav>
+  <script src="/welcome.js"></script>
+</body>
+</html>

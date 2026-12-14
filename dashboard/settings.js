@@ -344,6 +344,7 @@ const SECTIONS = {
         applyRole();
         toast("Role saved");
       }), "founder developer marketer investor"),
+      setRow("Welcome tour", "Play the intro again: hello, your name, role and look.", button("Replay intro", () => location.assign("/welcome.html")), "intro onboarding welcome tour"),
     ];
   },
   appearance() {

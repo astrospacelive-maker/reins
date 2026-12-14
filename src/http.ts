@@ -351,9 +351,18 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         res.writeHead(200, { "Content-Type": MIME[extname(abs)] ?? "application/octet-stream" });
         return void createReadStream(abs).pipe(res);
       }
+      if (url.pathname === "/welcome.html" && !sessionOf(req)) {
+        res.writeHead(302, { Location: "/login.html" });
+        return res.end();
+      }
       if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/lite") {
         if (!sessionOf(req)) {
           res.writeHead(302, { Location: "/login.html" });
+          return res.end();
+        }
+        // First visit: the intro asks for a name and a role before the studio opens.
+        if (!getProfile().onboarded) {
+          res.writeHead(302, { Location: "/welcome.html" });
           return res.end();
         }
         // The full VS Code studio is the default once its engine runs; /lite keeps the light one.

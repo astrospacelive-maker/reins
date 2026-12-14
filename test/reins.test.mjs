@@ -363,6 +363,12 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   assert.equal((await get("/code/")).status, 302, "no session: sent to login");
   assert.equal((await get("/code/", { Cookie: cookie })).status, 503, "engine not running yet");
   running = { port: fport, token };
+  const prof = await import("../dist/profile.js");
+  prof.saveProfile({ onboarded: false });
+  assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/welcome.html", "first visit: the intro");
+  assert.equal((await get("/welcome.html")).headers.get("location"), "/login.html", "intro needs a session");
+  assert.equal((await get("/welcome.html", { Cookie: cookie })).status, 200);
+  prof.saveProfile({ name: "Test", role: "developer", onboarded: true });
   assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/code/", "root opens the VS Code studio");
   assert.equal((await get("/lite", { Cookie: cookie })).status, 200, "light studio still available");
   const r = await get("/code/x?y=1", { Cookie: `${cookie}; other=1` });
