@@ -1099,12 +1099,13 @@ function createChat(container) {
       if (!ev.is_error || ev.total_cost_usd) footer(ev);
     }
   };
-  sock.onopen = () => queue.splice(0).forEach((x) => sock.send(x));
+  sock.onopen = () => ((t.opened = true), queue.splice(0).forEach((x) => sock.send(x)));
   sock.onclose = () => {
     t.alive = false;
     t.ended = Date.now();
     setBusy(false);
-    notice("warn", "Chat closed", "Start a new chat with the + button.");
+    if (!t.opened) notice("bad", "Could not connect to Reins", "The running Reins server is older than this page. Stop it (Ctrl C in its terminal) and start it again with: reins serve");
+    else notice("warn", "Chat closed", "Start a new chat with the + button.");
     renderDockTabs();
   };
   t.sendText = (text) => {
