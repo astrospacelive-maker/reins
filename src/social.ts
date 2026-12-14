@@ -74,10 +74,16 @@ export function socialDb(file = process.env.REINS_SOCIAL_DB || join(HOME, "socia
       ask TEXT NOT NULL DEFAULT '', file BLOB, mime TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, audience TEXT NOT NULL DEFAULT 'all', created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS deck_shares (deck_id TEXT NOT NULL REFERENCES decks(id) ON DELETE CASCADE, investor TEXT NOT NULL, PRIMARY KEY (deck_id, investor));
     CREATE TABLE IF NOT EXISTS deck_views (deck_id TEXT NOT NULL REFERENCES decks(id) ON DELETE CASCADE, user_id TEXT NOT NULL, ts INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS boosts (startup_id TEXT NOT NULL REFERENCES startups(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created INTEGER NOT NULL, PRIMARY KEY (startup_id, user_id));
+    CREATE TABLE IF NOT EXISTS startup_invites (code TEXT PRIMARY KEY, startup_id TEXT UNIQUE NOT NULL REFERENCES startups(id) ON DELETE CASCADE, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, link TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
   `);
   // Columns added after the first release.
-  for (const sql of ["ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''", "ALTER TABLE startups ADD COLUMN looking TEXT NOT NULL DEFAULT ''"]) {
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE startups ADD COLUMN looking TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN ref_startup TEXT NOT NULL DEFAULT ''",
+  ]) {
     try {
       db.exec(sql);
     } catch {
@@ -159,14 +165,34 @@ export function signup(input: Record<string, unknown>): { token: string; user: u
   const token = randomBytes(32).toString("hex");
   const uid = id();
   const first = !one("SELECT 1 FROM users LIMIT 1");
+  const ref = startupForInvite(input.code)?.startup_id ?? "";
   run(
-    "INSERT INTO users (id, handle, name, role, dev_type, headline, bio, location, links, skills, color, avatar, token_hash, admin, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO users (id, handle, name, role, dev_type, headline, bio, location, links, skills, color, avatar, token_hash, admin, created, ref_startup) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     uid, handle, str(input.name, 60, "name", 1), role, devType, str(input.headline, 120, "headline"), str(input.bio, 2000, "bio"), str(input.location, 80, "location"),
     JSON.stringify(list(input.links, 5, 300).map(url).filter(Boolean)), JSON.stringify(list(input.skills, 20, 30)),
-    colorOf(input.color) || COLORS[Math.floor(Math.random() * COLORS.length)], avatarOf(input.avatar), hashToken(token), first ? 1 : 0, now(),
+    colorOf(input.color) || COLORS[Math.floor(Math.random() * COLORS.length)], avatarOf(input.avatar), hashToken(token), first ? 1 : 0, now(), ref,
   );
+  if (ref) {
+    const st = one<{ owner: string; name: string }>("SELECT owner, name FROM startups WHERE id = ?", ref);
+    if (st) notify(st.owner, "referral", `${str(input.name, 60, "name")} joined Reins Socials through your invite for ${st.name}`, `#/people/${handle}`);
+  }
   return { token, user: pub(userById(uid)) };
 }
+/** The startup a startup invite code belongs to, if any. Invite codes also let people join a hub. */
+export function startupForInvite(code: unknown): { startup_id: string } | undefined {
+  const c = typeof code === "string" ? code.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9]{10,16}$/.test(c)) return undefined;
+  return one<{ startup_id: string }>("SELECT startup_id FROM startup_invites WHERE code = ?", c);
+}
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const newInvite = () => [...randomBytes(12)].map((n) => INVITE_ALPHABET[n % INVITE_ALPHABET.length]).join("");
+/** Boosts and people who joined through the startup's invite: score = boosts + 3 x referrals. */
+const STATS = `(SELECT COUNT(*) FROM boosts b WHERE b.startup_id = s.id) AS boosts,
+  (SELECT COUNT(*) FROM users r WHERE r.ref_startup = s.id) AS referrals,
+  EXISTS(SELECT 1 FROM boosts b WHERE b.startup_id = s.id AND b.user_id = ?) AS boosted`;
+export const REFERRAL_WEIGHT = 3;
+const withScore = (st: Record<string, unknown>): Record<string, unknown> & { score: number } => ({ ...st, boosted: !!st.boosted, score: Number(st.boosts) + REFERRAL_WEIGHT * Number(st.referrals) });
+
 /** On your own computer only: a new key for an account that already exists here (the old key stops working). */
 export function reissueLocal(handle: string): string | null {
   const u = userByHandle(handle);
@@ -329,7 +355,16 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
   // ---------- startups
   if (p === "/startups" && m === "GET") {
     const term = `%${q.get("q") ?? ""}%`;
-    return ok(all("SELECT s.*, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar FROM startups s JOIN users u ON u.id = s.owner WHERE s.name LIKE ? OR s.tagline LIKE ? OR s.industry LIKE ? ORDER BY s.created DESC LIMIT 100", term, term, term));
+    return ok(all<Record<string, unknown>>(`SELECT s.*, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS} FROM startups s JOIN users u ON u.id = s.owner WHERE s.name LIKE ? OR s.tagline LIKE ? OR s.industry LIKE ? ORDER BY s.created DESC LIMIT 100`, u.id, term, term, term).map(withScore));
+  }
+  if (p === "/leaderboard" && m === "GET") {
+    const rows = all<Record<string, unknown>>(
+      `SELECT s.id, s.name, s.tagline, s.stage, s.industry, s.created, s.owner, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS}
+       FROM startups s JOIN users u ON u.id = s.owner`,
+      u.id,
+    ).map(withScore);
+    rows.sort((a, b) => b.score - a.score || Number(b.boosts) - Number(a.boosts) || Number(a.created) - Number(b.created));
+    return ok({ weight: REFERRAL_WEIGHT, startups: rows.slice(0, 10).map((r, i) => ({ ...r, rank: i + 1, mine: r.owner === u.id })) });
   }
   if (p === "/startups" && m === "POST") {
     if (u.role !== "founder") fail(403, "Only founders add startups");
@@ -344,13 +379,37 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
     return ok(one("SELECT * FROM startups WHERE id = ?", sid));
   }
   if ((x = p.match(/^\/startups\/([\w-]{36})$/))) {
-    const st = one<Record<string, unknown>>("SELECT s.*, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar FROM startups s JOIN users u ON u.id = s.owner WHERE s.id = ?", x[1]) ?? fail(404, "Startup not found");
+    const st = one<Record<string, unknown>>(`SELECT s.*, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS} FROM startups s JOIN users u ON u.id = s.owner WHERE s.id = ?`, u.id, x[1]) ?? fail(404, "Startup not found");
     if (m === "DELETE") {
       if (st!.owner !== u.id && !u.admin) fail(403, "Not your startup");
       run("DELETE FROM startups WHERE id = ?", x[1]);
       return ok({ deleted: true });
     }
-    return ok({ ...st, posts: feed(u, { startup: x[1] }), mine: st!.owner === u.id });
+    return ok({ ...withScore(st!), posts: feed(u, { startup: x[1] }), mine: st!.owner === u.id });
+  }
+  if ((x = p.match(/^\/startups\/([\w-]{36})\/boost$/)) && m === "POST") {
+    const st = one<{ owner: string; name: string }>("SELECT owner, name FROM startups WHERE id = ?", x[1]) ?? fail(404, "Startup not found");
+    if (st!.owner === u.id) fail(400, "You cannot boost your own startup");
+    const had = one("SELECT 1 FROM boosts WHERE startup_id = ? AND user_id = ?", x[1], u.id);
+    if (had) run("DELETE FROM boosts WHERE startup_id = ? AND user_id = ?", x[1], u.id);
+    else {
+      run("INSERT INTO boosts (startup_id, user_id, created) VALUES (?,?,?)", x[1], u.id, now());
+      notify(st!.owner, "boost", `${u.name} boosted ${st!.name}`, `#/startup/${x[1]}`);
+    }
+    const n = one<{ n: number }>("SELECT COUNT(*) n FROM boosts WHERE startup_id = ?", x[1])!.n;
+    return ok({ boosted: !had, boosts: n });
+  }
+  if ((x = p.match(/^\/startups\/([\w-]{36})\/invite$/)) && (m === "GET" || m === "POST")) {
+    const st = one<{ owner: string }>("SELECT owner FROM startups WHERE id = ?", x[1]) ?? fail(404, "Startup not found");
+    if (st!.owner !== u.id) fail(403, "Only the founder sees the invite code");
+    let inv = one<{ code: string }>("SELECT code FROM startup_invites WHERE startup_id = ?", x[1]);
+    if (!inv || m === "POST") {
+      run("DELETE FROM startup_invites WHERE startup_id = ?", x[1]);
+      inv = { code: newInvite() };
+      run("INSERT INTO startup_invites (code, startup_id, created) VALUES (?,?,?)", inv.code, x[1], now());
+    }
+    const joined = all("SELECT handle, name, role, color, avatar != '' AS has_avatar FROM users WHERE ref_startup = ? ORDER BY created DESC LIMIT 50", x[1]);
+    return ok({ code: inv!.code, joined });
   }
   if ((x = p.match(/^\/startups\/([\w-]{36})\/join$/)) && m === "POST") {
     const st = one<Record<string, unknown>>("SELECT * FROM startups WHERE id = ?", x[1]) ?? fail(404, "Startup not found");

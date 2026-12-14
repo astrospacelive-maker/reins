@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { HOME } from "./db.js";
-import { handleSocial, userForToken } from "./social.js";
+import { handleSocial, startupForInvite, userForToken } from "./social.js";
 
 const FILE = () => join(HOME, "hub.json");
 
@@ -76,7 +76,8 @@ export function startHub(o: HubOptions): Promise<{ url: string; code: string; ad
       if (path === "/signup") {
         if (m !== "POST") return send(res, 405, { error: "POST only" });
         if (over("join", ip, 30)) return send(res, 429, { error: "Too many sign-ups; wait a minute" });
-        if (!o.open && String(b.code ?? "").trim().toUpperCase() !== code) {
+        // The hub's join code, or a startup's invite code (which also credits that startup).
+        if (!o.open && String(b.code ?? "").trim().toUpperCase() !== code && !startupForInvite(b.code)) {
           count("fail", ip);
           return send(res, 403, { error: "Wrong join code. Ask the hub's host for it." });
         }

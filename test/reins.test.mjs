@@ -1159,6 +1159,69 @@ test("socials: hub join code, role rules for rooms, code review and decks, priva
   assert.ok(!(await call("/chat/dm/ivan_inv", { token: D })).body.some((m) => m.body === "Thanks for looking"));
 });
 
+test("socials: boosts and startup invites rank the leaderboard; invite codes stay with the founder", async () => {
+  const { startHub, joinCode } = await import("../dist/hub.js");
+  const hub = await startHub({ port: 0, host: "127.0.0.1" });
+  const call = async (path, { token, body, method } = {}) => {
+    const r = await fetch(`${hub.url}/v1${path}`, { method: method || (body ? "POST" : "GET"), headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  const join = async (handle, role, code = joinCode(), extra = {}) => {
+    const r = await call("/signup", { body: { handle, name: handle.toUpperCase(), role, code, ...extra } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body.token;
+  };
+  const A = await join("lb_alpha", "founder");
+  const B = await join("lb_beta", "founder");
+  const V = await join("lb_viewer", "developer", joinCode(), { devType: "backend" });
+  const alpha = (await call("/startups", { token: A, body: { name: "Alpha Lb", tagline: "First" } })).body;
+  const beta = (await call("/startups", { token: B, body: { name: "Beta Lb", tagline: "Second" } })).body;
+
+  // boosts: toggle, never your own, the founder hears about it
+  assert.equal((await call(`/startups/${alpha.id}/boost`, { token: A, body: {} })).status, 400, "no boosting your own startup");
+  assert.deepEqual((await call(`/startups/${alpha.id}/boost`, { token: V, body: {} })).body, { boosted: true, boosts: 1 });
+  assert.deepEqual((await call(`/startups/${alpha.id}/boost`, { token: V, body: {} })).body, { boosted: false, boosts: 0 }, "a second press takes it back");
+  await call(`/startups/${alpha.id}/boost`, { token: V, body: {} });
+  await call(`/startups/${alpha.id}/boost`, { token: B, body: {} });
+  assert.ok((await call("/notifications", { token: A })).body.some((n) => n.kind === "boost"));
+  const page = (await call(`/startups/${alpha.id}`, { token: V })).body;
+  assert.equal(page.boosts, 2);
+  assert.equal(page.boosted, true);
+  assert.equal(page.referrals, 0);
+
+  // invites: only the founder sees the code; it lets new people into the hub and credits the startup
+  assert.equal((await call(`/startups/${beta.id}/invite`, { token: V })).status, 403);
+  const inv = (await call(`/startups/${beta.id}/invite`, { token: B })).body;
+  assert.match(inv.code, /^[A-Z0-9]{12}$/);
+  assert.equal((await call(`/startups/${beta.id}/invite`, { token: B })).body.code, inv.code, "the code stays until the founder makes a new one");
+  const listed = JSON.stringify([(await call("/startups", { token: V })).body, (await call(`/startups/${beta.id}`, { token: V })).body, (await call("/leaderboard", { token: V })).body]);
+  assert.ok(!listed.includes(inv.code), "nobody else ever sees the invite code");
+  await join("lb_ref_one", "developer", inv.code.toLowerCase(), { devType: "frontend" });
+  await join("lb_ref_two", "marketer", inv.code);
+  assert.deepEqual((await call(`/startups/${beta.id}/invite`, { token: B })).body.joined.map((u) => u.handle).sort(), ["lb_ref_one", "lb_ref_two"]);
+  assert.ok((await call("/notifications", { token: B })).body.some((n) => n.kind === "referral"));
+
+  // the leaderboard: score = boosts + 3 x referrals, so Beta (0 + 2x3) passes Alpha (2)
+  const lb = (await call("/leaderboard", { token: V })).body;
+  assert.equal(lb.weight, 3);
+  const rank = (id) => lb.startups.find((s) => s.id === id);
+  assert.equal(rank(beta.id).score, 6);
+  assert.equal(rank(alpha.id).score, 2);
+  assert.ok(rank(beta.id).rank < rank(alpha.id).rank);
+  assert.ok(lb.startups.length <= 10 && lb.startups.every((s, i) => s.rank === i + 1 && (i === 0 || lb.startups[i - 1].score >= s.score)));
+  assert.equal(rank(alpha.id).boosted, true, "the viewer sees their own boosts");
+
+  // a new code stops the old one; a code that was never made does not open the hub
+  const fresh = (await call(`/startups/${beta.id}/invite`, { token: B, body: {} })).body.code;
+  assert.notEqual(fresh, inv.code);
+  assert.equal((await call("/signup", { body: { handle: "lb_late", name: "L", role: "founder", code: inv.code } })).status, 403);
+  assert.equal((await call("/signup", { body: { handle: "lb_fake", name: "F", role: "founder", code: "ABCDEFGHJKLM" } })).status, 403);
+  // deleting the startup drops its boosts and invite
+  assert.equal((await call(`/startups/${beta.id}`, { token: B, method: "DELETE" })).status, 200);
+  assert.equal((await call("/signup", { body: { handle: "lb_late2", name: "L", role: "founder", code: fresh } })).status, 403);
+  assert.ok(!(await call("/leaderboard", { token: V })).body.startups.some((s) => s.id === beta.id));
+});
+
 test("socials: Reins joins with the profile, keeps the key server-side, works with a team hub", async () => {
   const { startHub } = await import("../dist/hub.js");
   const { checkHub } = await import("../dist/socialclient.js");

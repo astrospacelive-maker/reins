@@ -55,6 +55,9 @@
     door: '<path d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14"/><path d="M10 12h10M17 9l3 3-3 3"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     import: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 16v3.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V16"/>',
+    bolt: '<path d="M13.5 3 5.5 13.5h6l-1 7.5 8-10.5h-6z"/>',
+    trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/><path d="M12 13v4M8.5 20.5h7l-.8-3.5H9.3z"/>',
+    copy: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>',
     lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   };
   function icon(n, size = 18) {
@@ -332,7 +335,9 @@
       tabs([["hot", "Hot"], ["new", "New"], ["top", "Top"]], FEED.sort, (k) => ((FEED.sort = k), feedView(space))),
       !space && h("label", { class: "sc-switch" }, h("input", { type: "checkbox", checked: FEED.following, onchange: (e) => ((FEED.following = e.target.checked), feedView(space)) }), h("i"), "Following only"));
     const start = h("button", { class: "sc-card sc-start", type: "button", onclick: () => composer(space || "general") }, av(S.me, 36), h("span", {}, isNews ? "Share news with everyone" : "Share an update, a launch or a question"), icon("edit", 18));
-    body(h("div", { class: "sc-feed" }, start, bar, list));
+    const lb = space ? null : h("section", { class: "sc-lb", "aria-label": "Top startups" });
+    body(h("div", { class: "sc-feed" }, lb, start, bar, list));
+    if (lb) leaderboard(lb);
     try {
       const q = new URLSearchParams({ sort: FEED.sort, ...(space ? { space } : {}), ...(FEED.following && !space ? { following: "1" } : {}) });
       const posts = await api(`/feed?${q}`);
@@ -341,6 +346,118 @@
       list.replaceChildren(empty("home", "Could not load the feed", e.message));
     }
   }
+  // ---------------------------------------------------------------- leaderboard
+  // Places 1-3 stand on the podium; score = boosts + weight x people who joined through the startup's invite.
+  const mineSt = (s) => s.mine || s.owner === S.me?.id;
+  function boostBtn(s, onchange, big = false) {
+    const b = h("button", { type: "button", class: `sc-boost${big ? " big" : ""}` });
+    const paint = () => {
+      b.classList.toggle("on", !!s.boosted);
+      b.setAttribute("aria-pressed", String(!!s.boosted));
+      b.disabled = mineSt(s);
+      b.title = mineSt(s) ? "Boosts from others count here" : s.boosted ? "Remove your boost" : "Boost this startup";
+      b.setAttribute("aria-label", `${s.boosted ? "Boosted" : "Boost"} ${s.name}: ${s.boosts} boosts`);
+      b.replaceChildren(...[icon("bolt", big ? 17 : 15), h("b", {}, String(s.boosts)), big ? h("span", {}, s.boosted ? "Boosted" : "Boost") : null].filter(Boolean));
+    };
+    b.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (mineSt(s)) return;
+      const before = { boosted: s.boosted, boosts: s.boosts };
+      s.boosted = !s.boosted;
+      s.boosts += s.boosted ? 1 : -1;
+      paint();
+      try {
+        Object.assign(s, await api(`/startups/${s.id}/boost`, {}));
+        paint();
+        onchange?.(s);
+      } catch (err) {
+        Object.assign(s, before);
+        paint();
+        fail(err);
+      }
+    });
+    paint();
+    return b;
+  }
+  const rankBadge = (n) => h("span", { class: `sc-rank r${n}`, "aria-label": `Place ${n}` }, h("b", {}, String(n)));
+  const lbStats = (s) => h("span", { class: "sc-lb-stats", title: "People who joined through their invite" }, icon("users", 13), `${s.referrals} joined`);
+  async function leaderboard(box) {
+    box.replaceChildren(h("div", { class: "sc-lb-hero loading" }));
+    let data;
+    try {
+      data = await api("/leaderboard");
+    } catch (e) {
+      return box.replaceChildren();
+    }
+    const top = data.startups;
+    const again = () => leaderboard(box);
+    const founder = S.me.role === "founder";
+    const mine = top.find(mineSt) || (S.overview?.startups || [])[0];
+    const podiumCard = (s, n) => s
+      ? h("a", { class: `sc-pod p${n}`, href: `#/startup/${s.id}` },
+        rankBadge(n),
+        h("span", { class: "sc-st-logo", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
+        h("b", { class: "ell" }, s.name),
+        h("span", { class: "sc-pod-tag ell" }, s.tagline || s.industry || STAGE_LABEL[s.stage] || "Startup"),
+        h("div", { class: "sc-pod-foot" }, lbStats(s), boostBtn(s, again)))
+      : h("div", { class: `sc-pod p${n} open` }, rankBadge(n), h("b", {}, "Open spot"), h("span", { class: "sc-pod-tag" }, "Boosts and invites put a startup here"));
+    const rest = top.slice(3);
+    box.replaceChildren(
+      h("div", { class: "sc-lb-hero" },
+        h("div", { class: "sc-lb-head" },
+          h("div", {}, h("span", { class: "sc-lb-eyebrow" }, icon("trophy", 14), "Leaderboard"), h("h2", {}, "Top startups"),
+            h("p", {}, `Ranked by boosts and by people who joined through their invite (each one counts as ${data.weight} boosts).`)),
+          founder && mine ? btn("Invite people", () => inviteModal(mine), "glass", "users") : null,
+          founder && !mine ? h("a", { class: "sc-btn glass", href: "#/startups/new" }, icon("plus", 16), "Add your startup") : null),
+        h("div", { class: "sc-podium" }, podiumCard(top[1], 2), podiumCard(top[0], 1), podiumCard(top[2], 3))),
+      rest.length ? h("ol", { class: "sc-lb-rest", start: "4" }, rest.map((s) =>
+        h("li", {}, h("a", { href: `#/startup/${s.id}` }, h("span", { class: "sc-rank-n" }, String(s.rank)),
+          h("span", { class: "sc-st-logo sm", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
+          h("span", { class: "grow" }, h("b", { class: "ell" }, s.name), h("span", { class: "sc-muted ell small" }, s.tagline || s.industry || "")),
+          lbStats(s), boostBtn(s, again))))) : null);
+  }
+  async function inviteModal(s) {
+    let r;
+    try {
+      r = await api(`/startups/${s.id}/invite`);
+    } catch (e) {
+      return fail(e);
+    }
+    const hub = S.status?.hub || "";
+    const codeBox = h("code", { class: "sc-invite-code" }, r.code);
+    const text = () => `Join ${s.name} on Reins Socials.\nHub address: ${hub}\nInvite code: ${codeBox.textContent}\nIn Reins open Socials, choose "Join a team hub" and paste both.`;
+    const copy = async (what, label) => {
+      try {
+        await navigator.clipboard.writeText(what);
+        toast(`${label} copied`);
+      } catch {
+        toast("Could not copy; select the text and copy it", true);
+      }
+    };
+    const joined = r.joined.length
+      ? h("div", { class: "sc-list" }, r.joined.map((u) => h("a", { class: "sc-person sm", href: `#/people/${u.handle}` }, av(u, 26), h("b", {}, u.name), roleChip(u))))
+      : h("p", { class: "sc-muted small" }, "Nobody has joined with this code yet.");
+    const close = modal(`Invite people to ${s.name}`, h("div", { class: "sc-form" },
+      hub
+        ? h("p", { class: "sc-muted" }, `Everyone who joins this hub with the code below counts for ${s.name} on the leaderboard. They also get in without the hub's join code.`)
+        : h("p", { class: "sc-warn" }, "You are on the hub on this computer, so nobody else can join it. Run reins hub to open Reins Socials to other people, then invite them."),
+      h("div", { class: "sc-invite" }, h("span", { class: "sc-muted small" }, "Invite code"), codeBox,
+        h("button", { type: "button", class: "sc-icon", "aria-label": "Copy invite code", onclick: () => copy(codeBox.textContent, "Code") }, icon("copy", 17))),
+      hub ? h("div", { class: "sc-invite" }, h("span", { class: "sc-muted small" }, "Hub address"), h("code", {}, hub)) : null,
+      h("h3", { class: "sc-sub" }, `Joined through your invite · ${r.joined.length}`), joined), [
+      btn("New code", async () => {
+        try {
+          codeBox.textContent = (await api(`/startups/${s.id}/invite`, {})).code;
+          toast("New code made; the old one stops working");
+        } catch (e) {
+          fail(e);
+        }
+      }, "ghost"),
+      hub ? btn("Copy invitation", () => copy(text(), "Invitation"), "primary", "copy") : btn("Done", () => close(), "primary"),
+    ]);
+  }
+
   const skeleton = (n) => Array.from({ length: n }, () => h("div", { class: "sc-card sc-skel" }, h("i"), h("i"), h("i")));
   function voteBox(p, onchange) {
     const box = h("div", { class: "sc-vote", "aria-label": "Votes" });
@@ -1021,7 +1138,7 @@
       h("p", {}, s.tagline || "No tagline yet"),
       h("div", { class: "sc-chips" }, h("span", { class: "sc-chip stage" }, STAGE_LABEL[s.stage] || s.stage), s.raising ? h("span", { class: "sc-chip" }, `Raising ${s.raising}`) : null,
         s.looking ? h("span", { class: "sc-chip hiring" }, `Looking for ${s.looking}`) : null),
-      h("div", { class: "sc-meta" }, av(s, 20), h("span", {}, s.founder)));
+      h("div", { class: "sc-meta" }, av(s, 20), h("span", { class: "grow" }, s.founder), boostBtn(s)));
   }
   function startupEditor(s = {}) {
     const f = {
@@ -1068,6 +1185,8 @@
       return body(empty("startups", "Startup not found", e.message));
     }
     head(s.name, s.tagline || null,
+      boostBtn(s, null, true),
+      s.mine ? btn("Invite people", () => inviteModal(s), "ghost", "users") : null,
       s.mine ? btn("Edit", () => startupEditor(s), "ghost", "edit") : null,
       s.mine ? btn("Share an update", () => composer("showcase", s.id), "primary", "plus") : null,
       !s.mine && S.me.role !== "investor" ? btn("Ask to join", () => askToJoin(s), "primary", "users") : null,
@@ -1076,7 +1195,7 @@
     body(h("div", { class: "sc-pane" },
       h("section", { class: "sc-card sc-sthero" },
         h("span", { class: "sc-st-logo big", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
-        h("div", { class: "sc-stats" }, stat("Stage", STAGE_LABEL[s.stage]), stat("Industry", s.industry), stat("Team", s.team_size ? `${s.team_size}` : ""), stat("Raising", s.raising),
+        h("div", { class: "sc-stats" }, stat("Boosts", String(s.boosts)), stat("Joined by invite", String(s.referrals)), stat("Stage", STAGE_LABEL[s.stage]), stat("Industry", s.industry), stat("Team", s.team_size ? `${s.team_size}` : ""), stat("Raising", s.raising),
           s.website ? h("div", { class: "sc-stat" }, h("span", {}, "Website"), h("a", { href: s.website, target: "_blank", rel: "noopener noreferrer" }, s.website.replace(/^https?:\/\//, ""))) : null),
         s.looking ? h("div", { class: "sc-chips" }, h("span", { class: "sc-muted small" }, "Looking for"), s.looking.split(",").map((x) => h("span", { class: "sc-chip hiring" }, x.trim()))) : null,
         s.description ? rich(s.description) : null,
@@ -1264,8 +1383,11 @@
     const err = h("div", { class: "sc-err", role: "alert" }, reason && !/Join Reins Socials first/.test(reason) ? reason : "");
     const hub = input({ placeholder: "https://hub.example.com or http://192.168.1.20:7900", "aria-label": "Hub address" });
     const code = input({ placeholder: "Join code", "aria-label": "Join code", maxlength: "20", style: "text-transform:uppercase" });
-    let mode = "local";
-    const teamFields = h("div", { class: "sc-form", hidden: true }, field("Hub address", hub), field("Join code", code, "The host sees it when they run: reins hub"));
+    const given = new URLSearchParams(location.search);
+    let mode = given.get("hub") ? "team" : "local";
+    hub.value = given.get("hub") || "";
+    code.value = given.get("invite") || given.get("code") || "";
+    const teamFields = h("div", { class: "sc-form", hidden: mode !== "team" }, field("Hub address", hub), field("Join code or invite code", code, "The hub's host sees the join code when they run reins hub. A founder's invite code works too."));
     const opt = (k, ic, title, text) => h("button", { type: "button", class: `sc-opt${k === mode ? " on" : ""}`, "data-k": k, onclick: () => {
       mode = k;
       document.querySelectorAll(".sc-opt").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
