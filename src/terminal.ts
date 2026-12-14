@@ -25,18 +25,23 @@ export function defaultShell(): { file: string; args: string[] } {
 }
 
 /** Commands Studio can start in a new terminal. Only these fixed strings are ever typed for the user. */
+// On Windows, PowerShell often refuses npm's .ps1 shims (execution policy); the .cmd shims always run.
+const WIN = process.platform === "win32";
+const cmdShim = (c: string) => (WIN ? `${c}.cmd` : c);
 export const AI_CLIS: Record<string, string> = {
   claude: "claude",
   codex: "codex",
   gemini: "gemini",
   aider: "aider",
 };
+/** What is typed to start each CLI: npm-installed ones use their .cmd shim on Windows. */
+const CLI_LAUNCH: Record<string, string> = { claude: cmdShim("claude"), codex: cmdShim("codex"), gemini: cmdShim("gemini"), aider: "aider" };
 
 /** Official install commands, typed into a terminal only when the user presses Install. */
 export const CLI_INSTALL: Record<string, string> = {
-  claude: "npm install -g @anthropic-ai/claude-code",
-  codex: "npm install -g @openai/codex",
-  gemini: "npm install -g @google/gemini-cli",
+  claude: `${cmdShim("npm")} install -g @anthropic-ai/claude-code`,
+  codex: `${cmdShim("npm")} install -g @openai/codex`,
+  gemini: `${cmdShim("npm")} install -g @google/gemini-cli`,
   aider: "python -m pip install aider-install; aider-install",
 };
 
@@ -84,7 +89,7 @@ export function attachTerminal(ws: WebSocket, cwd: string, startCli?: string): v
   });
 
   if (startCli && AI_CLIS[startCli]) {
-    setTimeout(() => term.write(`${AI_CLIS[startCli]}\r`), 600);
+    setTimeout(() => term.write(`${CLI_LAUNCH[startCli]}\r`), 600);
   }
 
   ws.on("message", (raw) => {
