@@ -25,6 +25,7 @@
       </button>
       <div class="title-actions">
         <button class="pill" id="savedPill" type="button" title="Tokens saved"></button>
+        <button class="icon-btn" id="aiToggle" type="button" title="AI panel (Ctrl Alt I)" data-icon="spark"></button>
         <button class="icon-btn" id="themeBtn" type="button" title="Theme" data-icon="moon"></button>
         <button class="icon-btn" id="logoutBtn" type="button" title="Sign out" data-icon="logout"></button>
       </div>
@@ -50,25 +51,53 @@
       <div class="panel-resizer" id="panelResizer"></div>
       <section class="panel" id="panel">
         <div class="panel-bar">
-          <span class="small muted" style="padding: 0 8px; font-weight: 700; letter-spacing: 0.05em">TERMINAL</span>
+          <span class="label">Terminal</span>
           <div id="termTabs" style="display: flex; gap: 2px; overflow-x: auto"></div>
           <div class="grow"></div>
-          <button class="chip" data-new="" type="button"><span data-icon="terminal"></span>Shell</button>
-          <button class="chip" data-new="claude" type="button"><span data-icon="spark"></span>Claude</button>
-          <button class="chip" data-new="codex" type="button"><span data-icon="spark"></span>Codex</button>
-          <button class="chip" data-new="gemini" type="button"><span data-icon="spark"></span>Gemini</button>
+          <button class="chip" data-new="" type="button"><span data-icon="plus"></span>New terminal</button>
           <div class="sep"></div>
           <button class="icon-btn sm" id="panelToggle" type="button" title="Toggle panel (Ctrl `)" data-icon="chevdown"></button>
         </div>
-        <div class="composer">
-          <textarea id="composer" rows="1" placeholder="Write to the AI in your own words. Reins turns it into a clear brief before sending."></textarea>
-          <div class="meta" id="composerMeta"></div>
-          <button class="btn" id="refineBtn" type="button" title="Refine (Ctrl Enter)"><span data-icon="wand"></span>Refine</button>
-          <button class="btn primary" id="sendBtn" type="button" title="Send to terminal (Ctrl Shift Enter)"><span data-icon="send"></span>Send</button>
-        </div>
-        <div class="terms" id="terms"><div class="empty muted" id="termEmpty">Open a terminal: Shell, Claude, Codex or Gemini.</div></div>
+        <div class="terms" id="terms"><div class="empty muted" id="termEmpty">Open a terminal with New terminal, or talk to an AI in the panel on the right.</div></div>
       </section>
     </main>
+
+    <aside class="aidock" id="aidock" aria-label="AI panel">
+      <div class="dock-resizer" id="dockResizer"></div>
+      <div class="dock-head">
+        <div class="dock-tabs" id="dockTabs"></div>
+        <div class="grow"></div>
+        <button class="icon-btn sm" id="dockMap" type="button" title="All sessions" data-icon="grid"></button>
+        <button class="icon-btn sm" id="dockNew" type="button" title="New AI session" data-icon="plus"></button>
+        <button class="icon-btn sm" id="dockClose" type="button" title="Close AI panel" data-icon="x"></button>
+      </div>
+      <div class="dock-status" id="dockStatus"></div>
+      <div class="dock-terms" id="dockTerms">
+        <div class="dock-empty" id="dockEmpty">
+          <img src="/brand/icon-192.png" alt="" />
+          <h3>Work with an AI</h3>
+          <p>Pick an assistant. It runs in a real terminal on this computer, with Reins refining what you write and watching what it does.</p>
+          <div class="agent-grid" id="agentGrid"></div>
+          <div class="dock-hints" id="dockHints"></div>
+        </div>
+      </div>
+      <div class="dock-composer" id="dockComposer">
+        <div class="ctx-row" id="ctxRow"></div>
+        <textarea id="composer" rows="2" placeholder="Ask in your own words.  @ file   / commands"></textarea>
+        <div class="composer-bar">
+          <button class="icon-btn sm" id="plusBtn" type="button" title="Add context" aria-haspopup="menu" data-icon="plus"></button>
+          <button class="icon-btn sm" id="slashBtn" type="button" title="Commands (/)" aria-haspopup="menu" data-icon="slash"></button>
+          <button class="ring idle" id="trustRing" type="button" title="No supervised task">
+            <svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8" /><circle class="val" cx="10" cy="10" r="8" stroke-dasharray="50.27" stroke-dashoffset="50.27" /></svg>
+          </button>
+          <span class="timer hidden" id="sessTimer" title="Session time"></span>
+          <label class="mode-pill" title="Refine automatically before sending"><input type="checkbox" id="autoRefine" /><span data-icon="wand"></span>Refine</label>
+          <span class="meta" id="composerMeta"></span>
+          <div class="grow"></div>
+          <button class="send-btn" id="sendBtn" type="button" title="Send (Enter)" data-icon="send"></button>
+        </div>
+      </div>
+    </aside>
 
     <footer class="statusbar" id="status">
       <span class="item" id="stWs"><span data-icon="folder"></span><span></span></span>
