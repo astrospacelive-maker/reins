@@ -931,10 +931,14 @@ test("handoff: one shared memory per project, so the next AI does not re-read ev
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term?cli=codex&handoff=1`, { headers: { Origin: `http://127.0.0.1:${port}`, Cookie: cookie } });
     let out = "";
     ws.on("message", (d) => (out += String(d)));
+    // Shells redraw long lines differently (zsh on macOS wraps with \r and sets the title with OSC),
+    // so compare without escape sequences, control characters and spaces.
+    const flat = () => out.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b./g, "").replace(/[\x00-\x20]/g, "");
+    const want = /codex(\.cmd)?"Continuetheworkinthisproject\.Read\.reins\/HANDOFF\.mdfirst/;
     const t0 = Date.now();
-    while (!out.includes("HANDOFF.md") && Date.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 200));
+    while (!want.test(flat()) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 200));
     ws.close();
-    assert.match(out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r?\n/g, ""), /codex[^"]*"Continue the work in this project\. Read \.reins\/HANDOFF\.md first/);
+    assert.ok(want.test(flat()), `terminal output: ${JSON.stringify(out.slice(-600))}`);
   }
   assert.ok(existsSync(join(proj, ".reins", "HANDOFF.md")));
 });
