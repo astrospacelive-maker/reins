@@ -272,6 +272,14 @@ function activate(context) {
   if (!context.globalState.get("reins.auxClosed")) {
     vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar").then(() => context.globalState.update("reins.auxClosed", true), () => {});
   }
+  // The full menu (File, Edit, Selection, View, Go, Run, Terminal, Help) in the title bar, as in desktop VS Code.
+  // It is an application setting, which extension defaults cannot set: write it once to the user settings,
+  // so a later change by the user stays.
+  if (!context.globalState.get("reins.menuBar")) {
+    const win = vscode.workspace.getConfiguration("window");
+    const set = win.inspect("menuBarVisibility")?.globalValue;
+    (set ? Promise.resolve() : win.update("menuBarVisibility", "classic", vscode.ConfigurationTarget.Global)).then(() => context.globalState.update("reins.menuBar", true), () => {});
+  }
 
   statusTask = vscode.window.createStatusBarItem("reins.task", vscode.StatusBarAlignment.Left, 50);
   statusTask.name = "Reins supervisor";
