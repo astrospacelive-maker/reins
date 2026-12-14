@@ -264,6 +264,11 @@ function activate(context) {
   const skillView = vscode.window.createTreeView("reins.skills", { treeDataProvider: skillTree });
   context.subscriptions.push(skillView);
   // The secondary side bar is empty in Reins (its chat is not part of the engine): close it once.
+  // The tour opens by itself only the first time; later starts show a calm, empty editor.
+  if (!context.globalState.get("reins.toured")) {
+    context.globalState.update("reins.toured", true);
+    setTimeout(() => vscode.commands.executeCommand("workbench.action.openWalkthrough", "reins.reins-studio#start", false), 800);
+  }
   if (!context.globalState.get("reins.auxClosed")) {
     vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar").then(() => context.globalState.update("reins.auxClosed", true), () => {});
   }

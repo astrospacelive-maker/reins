@@ -5,12 +5,13 @@
    "reins.glass": false (adds .reins-no-glass), or pick a High Contrast theme. */
 
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) {
-  --reins-wall-1: rgba(116, 87, 255, 0.30);
-  --reins-wall-2: rgba(157, 119, 243, 0.22);
-  --reins-wall-3: rgba(242, 153, 74, 0.22);
-  --reins-wall-4: rgba(90, 170, 255, 0.20);
-  --reins-glass: 62%;
-  --reins-glass-strong: 78%;
+  /* Calm graphite: a barely tinted wallpaper, so the panels read as one surface. */
+  --reins-wall-1: rgba(120, 132, 170, 0.10);
+  --reins-wall-2: rgba(150, 150, 175, 0.07);
+  --reins-wall-3: rgba(170, 155, 140, 0.06);
+  --reins-wall-4: rgba(120, 140, 170, 0.06);
+  --reins-glass: 80%;
+  --reins-glass-strong: 86%;
   --reins-blur: saturate(170%) blur(26px);
   background-color: var(--vscode-editor-background) !important;
   background-image:
@@ -19,11 +20,11 @@
     radial-gradient(70vmax 60vmax at 88% 100%, var(--reins-wall-3), transparent 62%),
     radial-gradient(60vmax 50vmax at 8% 100%, var(--reins-wall-4), transparent 62%) !important;
 }
-.monaco-workbench.vs-dark:not(.reins-no-glass) {
-  --reins-wall-1: rgba(77, 44, 252, 0.30);
-  --reins-wall-2: rgba(157, 119, 243, 0.16);
-  --reins-wall-3: rgba(215, 114, 55, 0.16);
-  --reins-wall-4: rgba(40, 90, 200, 0.16);
+.monaco-workbench.vs-dark:not(.hc-black):not(.hc-light):not(.reins-no-glass) {
+  --reins-wall-1: rgba(110, 120, 150, 0.08);
+  --reins-wall-2: rgba(130, 130, 150, 0.05);
+  --reins-wall-3: rgba(150, 140, 125, 0.04);
+  --reins-wall-4: rgba(100, 115, 145, 0.05);
 }
 
 /* Frosted parts */
@@ -51,7 +52,7 @@
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .monaco-editor-background,
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .editor-group-watermark,
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .welcomePageContainer {
-  background-color: color-mix(in srgb, var(--vscode-editor-background) 70%, transparent) !important;
+  background-color: color-mix(in srgb, var(--vscode-editor-background) var(--reins-glass), transparent) !important;
 }
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .title,
 .monaco-workbench:not(.hc-black):not(.hc-light):not(.reins-no-glass) .part.editor .tabs-container {

@@ -124,6 +124,25 @@ export function brandEngine(dir: string): void {
     }
   }
 
+  // The Reins mark instead of the VSCodium one: the title bar and Welcome tab icon, and the
+  // watermark of an empty editor (a quiet outline, like the original letterpress).
+  const fav = join(brand, "favicon.png");
+  if (existsSync(fav)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><image width="64" height="64" href="data:image/png;base64,${readFileSync(fav).toString("base64")}"/></svg>`;
+    for (const rel of [["out", "media"], ["out", "vs", "workbench", "browser", "media"]]) {
+      if (existsSync(join(dir, ...rel, "code-icon.svg"))) writeFileSync(join(dir, ...rel, "code-icon.svg"), svg);
+    }
+  }
+  const mark = (color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V5.5A1.5 1.5 0 0 1 8.5 4H13a4.5 4.5 0 0 1 0 9H7"/><path d="M12 13l5 7"/><circle cx="12.5" cy="8.5" r="1.4"/></svg>`;
+  for (const rel of [["out", "media"], ["out", "vs", "workbench", "browser", "parts", "editor", "media"]]) {
+    for (const [name, color] of [["letterpress-dark.svg", "#ffffff1f"], ["letterpress-light.svg", "#0000001a"], ["letterpress-hcDark.svg", "#ffffff99"], ["letterpress-hcLight.svg", "#00000099"]]) {
+      if (existsSync(join(dir, ...rel, name))) writeFileSync(join(dir, ...rel, name), mark(color));
+    }
+  }
+
+  patchWebviewHost(dir);
+
   // The Reins extension ships as a built-in: assistant panel, supervisor, skills, themes, guide.
   const ext = join(PKG_ROOT, "studio", "extension");
   if (existsSync(join(ext, "package.json"))) cpSync(ext, join(dir, "extensions", "reins-studio"), { recursive: true, force: true });
@@ -151,6 +170,29 @@ export function brandEngine(dir: string): void {
   }
 }
 
+export const WEBVIEW_PRE = ["out", "vs", "workbench", "contrib", "webview", "browser", "pre"];
+const WEBVIEW_MARK = "/* reins: loopback webview host */";
+
+/**
+ * Webviews (the Reins assistant, Markdown preview, the tour) normally load from a Microsoft CDN
+ * on a per-webview subdomain. Reins serves them itself from the other loopback name instead
+ * (localhost when you use 127.0.0.1, and back): a separate origin with no Reins session. The
+ * page checks its host name, so it learns to accept those two; the CSP hash follows the script.
+ */
+export function patchWebviewHost(dir: string): void {
+  const file = join(dir, ...WEBVIEW_PRE, "index.html");
+  if (!existsSync(file)) return;
+  const html = readFileSync(file, "utf8").replace(/\r\n/g, "\n"); // browsers hash the script with LF
+  if (html.includes(WEBVIEW_MARK)) return;
+  const check = "if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')) {";
+  const m = html.match(/<script async type="module">([\s\S]*?)<\/script>/);
+  if (!m || !m[1].includes(check)) return;
+  const hash = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
+  const script = m[1].replace(check, `if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.') || ((hostname === 'localhost' || hostname === '127.0.0.1') && location.pathname.startsWith('/reins-webview/'))) { ${WEBVIEW_MARK}`);
+  const out = html.replace(m[1], () => script).replace(hash(m[1]), hash(script));
+  writeFileSync(file, out);
+}
+
 const freePort = () =>
   new Promise<number>((res, rej) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
@@ -162,6 +204,8 @@ const freePort = () =>
 export interface Engine {
   port: number;
   token: string;
+  /** Where the engine is installed (its static files). */
+  dir: string;
   child: ChildProcess;
   stop(): void;
 }
@@ -217,7 +261,7 @@ export async function startEngine(workspace: string, log: (s: string) => void = 
       const r = await fetch(`http://127.0.0.1:${port}${BASE_PATH}/`, { headers: { Cookie: `vscode-tkn=${token}` }, redirect: "manual", signal: AbortSignal.timeout(2000) });
       if (r.status < 500) {
         log(`Engine running (private port ${port}).`);
-        return { port, token, child, stop };
+        return { port, token, dir, child, stop };
       }
     } catch {
       /* not up yet */

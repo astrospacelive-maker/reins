@@ -353,6 +353,10 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   const seen = [];
   const fake = http.createServer((q, r) => {
     seen.push(q.headers.cookie);
+    if (q.url === "/code/") {
+      r.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": "default-src 'self'; frame-src 'self' https://x.example" });
+      return r.end('<meta id="vscode-workbench-web-configuration" data-settings="{&quot;serverBasePath&quot;:&quot;/code&quot;}">');
+    }
     r.writeHead(200, { "Content-Type": "text/plain", "Content-Security-Policy": "default-src 'self'" });
     r.end(`engine ok ${q.url}`);
   });
@@ -368,7 +372,10 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
 
   assert.equal((await get("/code/")).status, 302, "no session: sent to login");
   assert.equal((await get("/code/", { Cookie: cookie })).status, 503, "engine not running yet");
-  running = { port: fport, token };
+  const engDir = mkdtempSync(join(tmpdir(), "reins-engdir-"));
+  mkdirSync(join(engDir, ...eng.WEBVIEW_PRE), { recursive: true });
+  writeFileSync(join(engDir, ...eng.WEBVIEW_PRE, "index.html"), "<p>webview host</p>");
+  running = { port: fport, token, dir: engDir };
   const prof = await import("../dist/profile.js");
   prof.saveProfile({ onboarded: false });
   assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/welcome.html", "first visit: the intro");
@@ -383,6 +390,19 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   assert.equal(seen.at(-1), `other=1; vscode-tkn=${token}`, "token added, Reins session removed");
   assert.equal(r.headers.get("content-security-policy"), "default-src 'self'", "workbench keeps its own CSP");
   assert.equal(r.headers.get("x-frame-options"), "SAMEORIGIN");
+
+  // Webviews: served from the other loopback name, without the Reins session, no Microsoft CDN.
+  const page = await get("/code/", { Cookie: cookie });
+  const settings = (await page.text()).match(/data-settings="([^"]*)"/)[1].replace(/&quot;/g, '"');
+  assert.equal(JSON.parse(settings).webviewEndpoint, `http://localhost:${p2}/reins-webview`);
+  assert.equal(JSON.parse(settings).serverBasePath, "/code", "the rest of the configuration is kept");
+  assert.equal(page.headers.get("content-security-policy"), `default-src 'self'; frame-src 'self' http://localhost:${p2} https://x.example`);
+  const wv = await get("/reins-webview/index.html");
+  assert.equal(wv.status, 200, "public engine file, no session needed");
+  assert.equal(await wv.text(), "<p>webview host</p>");
+  assert.equal(wv.headers.get("x-frame-options"), null, "the studio frames it");
+  assert.equal((await get("/reins-webview/../../product.json")).status, 404);
+  assert.equal((await get("/reins-webview/other.js")).status, 404, "only the three host files");
 
   // WebSocket: refused without a session or origin; proxied with both.
   const wsUrl = `ws://127.0.0.1:${p2}/code/socket`;
@@ -407,6 +427,12 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   writeFileSync(join(fakeDir, "resources", "server", "manifest.json"), JSON.stringify({ name: "VSCodium" }));
   writeFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"),
     '<html><head><meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">\n</head><body></body></html>');
+  // The webview host page: its host check also accepts the loopback names, and its CSP hash follows.
+  const { createHash } = await import("node:crypto");
+  const preScript = "\n const hostname = location.hostname;\r\n if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')) {\n start(); }\n";
+  const shaOf = (t) => `'sha256-${createHash("sha256").update(t.replace(/\r\n/g, "\n")).digest("base64")}'`;
+  mkdirSync(join(fakeDir, ...eng.WEBVIEW_PRE), { recursive: true });
+  writeFileSync(join(fakeDir, ...eng.WEBVIEW_PRE, "index.html"), `<meta http-equiv="Content-Security-Policy" content="script-src ${shaOf(preScript)} 'self';">\r\n<script async type="module">${preScript}</script>`);
   eng.brandEngine(fakeDir);
   eng.brandEngine(fakeDir); // idempotent
   const { readFileSync, existsSync } = await import("node:fs");
@@ -420,6 +446,13 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   // The server iterates over these lists: emptied, never removed, or the engine exits at start.
   assert.deepEqual(prod.builtInExtensionsEnabledWithAutoUpdates, []);
   assert.deepEqual(prod.sessionsWindowAllowedExtensions, []);
+  const pre = readFileSync(join(fakeDir, ...eng.WEBVIEW_PRE, "index.html"), "utf8");
+  const newScript = pre.match(/<script async type="module">([\s\S]*?)<\/script>/)[1];
+  assert.match(newScript, /hostname === 'localhost' \|\| hostname === '127\.0\.0\.1'\) && location\.pathname\.startsWith\('\/reins-webview\/'\)/);
+  assert.ok(pre.includes(shaOf(newScript)), "the CSP allows the edited script");
+  assert.ok(!pre.includes(shaOf(preScript)), "and no longer the original");
+  assert.equal(pre.match(/reins: loopback webview host/g).length, 1, "patched once");
+  // The Reins mark replaces VSCodium's in the title bar and the empty-editor watermark.
   const html = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"), "utf8");
   assert.equal(html.match(/reins-glass\.css/g).length, 1);
   // The Reins bar (speed, Socials, profile) is loaded once, from the workbench's own folder.

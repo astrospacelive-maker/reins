@@ -67,7 +67,7 @@ async function main(): Promise<void> {
       const port = Number(flag("port", process.env.REINS_PORT ?? "7777"));
       const dir = resolve(flag("dir", process.cwd())!);
       // The full studio runs on the open-source VS Code engine; --lite keeps only the light studio.
-      let engine: { port: number; token: string } | null = null;
+      let engine: { port: number; token: string; dir: string } | null = null;
       const { url } = await startHttp({ port, dir, engine: () => engine });
       console.log(`Reins: ${url}   (workspace: ${dir})`);
       console.log(`MCP endpoint: ${url}/mcp   (Bearer token: reins token)`);

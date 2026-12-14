@@ -63,7 +63,8 @@ With `reins serve` (no `--lite`), Reins also downloads the open-source VS Code e
 and opens it at `/code/` with the **Reins extension built in**: assistant panel, supervisor, skills, savings in the
 status bar, a guided tour and the Reins Glass themes. Extensions install from Open VSX. Its title bar has the
 **Reins bar**: internet speed, the **Socials** button (with new messages counted) and your **profile** menu. Socials,
-your profile and Reins settings open in a glass sheet over the editor, so you never leave VS Code.
+your profile and Reins settings open in a glass sheet over the editor, so you never leave VS Code. Webviews (the assistant, Markdown preview,
+the tour) are served by Reins itself on a separate origin with no Reins session, not from a Microsoft CDN.
 
 ![Reins bar in the VS Code studio](docs/screenshots/studio-bar.png)
 

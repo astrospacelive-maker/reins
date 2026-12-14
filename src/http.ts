@@ -28,7 +28,7 @@ import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
 import { attachTerminal, AI_CLIS, cliStatus, terminalsAvailable } from "./terminal.js";
 import { connectConfigs } from "./connect.js";
-import { BASE_PATH } from "./engine.js";
+import { BASE_PATH, WEBVIEW_PRE } from "./engine.js";
 import {
   disableExtension, enableExtension, extCsp, extFile, installFromFolder, installFromGithub,
   listExtensions, PERMISSIONS, uninstallExtension,
@@ -64,7 +64,34 @@ export interface ServeOptions {
   port: number;
   dir: string;
   /** The VS Code engine, once it is running (see engine.ts). */
-  engine?: () => { port: number; token: string } | null;
+  engine?: () => { port: number; token: string; dir?: string } | null;
+}
+
+/**
+ * Webviews load from the other loopback name (localhost <-> 127.0.0.1): another origin, so they
+ * never carry the Reins session cookie (SameSite=Strict, host-only), yet no Microsoft CDN is needed.
+ */
+function webviewOrigin(host: string): string {
+  const m = host.match(/^(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/i);
+  if (!m) return "";
+  const other = m[1].toLowerCase() === "localhost" ? "127.0.0.1" : "localhost";
+  return `http://${other}${m[2] ? `:${m[2]}` : ""}`;
+}
+/** Adds the Reins webview endpoint to the workbench's configuration in its page. */
+export function withWebviewEndpoint(html: string, host: string): string {
+  const origin = webviewOrigin(host);
+  if (!origin) return html;
+  return html.replace(/(id="vscode-workbench-web-configuration" data-settings=")([^"]*)(")/, (all, a: string, val: string, b: string) => {
+    try {
+      const unesc = val.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      const cfg = JSON.parse(unesc) as Record<string, unknown>;
+      cfg.webviewEndpoint = `${origin}/reins-webview`;
+      const esc = JSON.stringify(cfg).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return a + esc + b;
+    } catch {
+      return all;
+    }
+  });
 }
 
 const SECURITY_HEADERS = ["Content-Security-Policy", "X-Frame-Options", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy"];
@@ -116,10 +143,27 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
     if (!eng) return send(res, 503, { error: "Reins Studio engine is not running. Start Reins with: reins serve" });
     for (const hName of SECURITY_HEADERS) res.removeHeader(hName); // the workbench sets its own
     const headers = { ...req.headers, cookie: engineCookie(req.headers.cookie, eng.token) };
+    const pathOnly = (req.url ?? "/").split("?")[0];
+    const isPage = req.method === "GET" && (pathOnly === BASE_PATH || pathOnly === `${BASE_PATH}/`);
+    if (isPage) headers["accept-encoding"] = "identity"; // the page is edited below
     const up = httpRequest({ host: "127.0.0.1", port: eng.port, method: req.method, path: req.url, headers }, (ur) => {
       // A framing ban still applies: nobody may embed the studio.
-      res.writeHead(ur.statusCode ?? 502, { ...ur.headers, "x-frame-options": "SAMEORIGIN" });
-      ur.pipe(res);
+      if (!isPage || !String(ur.headers["content-type"] ?? "").startsWith("text/html")) {
+        res.writeHead(ur.statusCode ?? 502, { ...ur.headers, "x-frame-options": "SAMEORIGIN" });
+        return void ur.pipe(res);
+      }
+      const parts: Buffer[] = [];
+      ur.on("data", (c: Buffer) => parts.push(c));
+      ur.on("end", () => {
+        const html = withWebviewEndpoint(Buffer.concat(parts).toString("utf8"), req.headers.host ?? "");
+        const h: Record<string, string | string[] | undefined> = { ...ur.headers, "x-frame-options": "SAMEORIGIN", "content-length": String(Buffer.byteLength(html)) };
+        const wvo = webviewOrigin(req.headers.host ?? "");
+        const csp = h["content-security-policy"];
+        if (wvo && typeof csp === "string") h["content-security-policy"] = csp.replace("frame-src 'self'", `frame-src 'self' ${wvo}`);
+        delete h["transfer-encoding"];
+        res.writeHead(ur.statusCode ?? 200, h);
+        res.end(html);
+      });
     });
     up.on("error", () => (res.headersSent ? res.end() : send(res, 502, { error: "Engine unavailable" })));
     req.pipe(up);
@@ -361,6 +405,18 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/mcp") return await handleMcp(req, res);
       if (url.pathname === BASE_PATH || url.pathname.startsWith(`${BASE_PATH}/`)) return proxyEngine(req, res);
+      // The webview host page (public engine files, no session): see webviewOrigin().
+      const wv = url.pathname.match(/^\/reins-webview\/(index\.html|fake\.html|service-worker\.js)$/);
+      if (wv && req.method === "GET") {
+        const eng = opts.engine?.();
+        const file = eng?.dir ? join(eng.dir, ...WEBVIEW_PRE, wv[1]) : "";
+        if (!file || !existsSync(file)) return send(res, 404, { error: "Not found" });
+        res.removeHeader("Content-Security-Policy"); // the page brings its own
+        res.removeHeader("X-Frame-Options"); // the studio frames it
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "text/plain" });
+        return void createReadStream(file).pipe(res);
+      }
       if (url.pathname.startsWith("/api/")) return await api(req, res, url);
       // The VS Code studio shows Socials, profile and settings in a sheet: only Reins itself
       // (same origin) may frame these pages; every other site still may not.

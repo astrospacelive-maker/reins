@@ -84,7 +84,7 @@
       "workbench.colorTheme": "Reins Glass Dark",
       "workbench.preferredDarkColorTheme": "Reins Glass Dark",
       "workbench.preferredLightColorTheme": "Reins Glass Light",
-      "workbench.startupEditor": "welcomePage",
+      "workbench.startupEditor": "none",
       "workbench.secondarySideBar.defaultVisibility": "hidden",
       "editor.fontLigatures": true,
       "editor.smoothScrolling": true,
