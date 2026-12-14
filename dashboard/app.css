@@ -960,3 +960,4 @@ mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inh
 .prov-row > .small { margin-right: auto; }
 .prov-row .icon-btn { min-width: 26px; }
 .prov-form { display: grid; gap: 6px; }
+.prov-n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 6px; margin-right: 6px; font-size: 11px; background: var(--surface); border: 1px solid var(--border); }

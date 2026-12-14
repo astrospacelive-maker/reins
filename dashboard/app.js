@@ -675,7 +675,7 @@ function freeModelsSection() {
             const resting = p.cooldownUntil > Date.now();
             const status = h("span", { class: "small muted" }, resting ? "resting" : p.enabled ? (p.hasKey || p.baseUrl.startsWith("http://") ? "ready" : "no key") : "off");
             return h("div", { class: "row prov-row", "data-id": p.id },
-              h("div", { class: "grow" }, h("div", { class: "title" }, p.name), h("div", { class: "sub" }, `${p.model}${p.keyHint ? ` · key ${p.keyHint}` : ""}`)),
+              h("div", { class: "grow" }, h("div", { class: "title" }, h("span", { class: "prov-n" }, `${i + 1}`), p.name, i === 0 ? h("span", { class: "muted small" }, "  tried first") : ""), h("div", { class: "sub" }, `${p.model}${p.keyHint ? ` · key ${p.keyHint}` : ""}`)),
               status,
               h("button", { class: "icon-btn sm", title: "Move up", disabled: i === 0, onclick: () => act({ action: "move", id: p.id, dir: -1 }) }, "↑"),
               h("button", { class: "icon-btn sm", title: "Test", onclick: async () => {
@@ -687,6 +687,7 @@ function freeModelsSection() {
               h("button", { class: "icon-btn sm", title: "Remove", onclick: () => confirm(`Remove ${p.name}?`) && act({ action: "remove", id: p.id }) }, "×"));
           }))
         : h("p", { class: "small muted", style: "margin:0 6px 8px" }, "None yet. Pick one below; most have a free plan."),
+      d.providers.length > 1 ? h("div", { class: "btns", style: "margin:6px 0 10px" }, h("button", { class: "btn sm", id: "sortStrength", onclick: () => act({ action: "sort" }) }, "Strongest first")) : "",
       providerForm(d),
       h("div", { class: "field" }, h("label", {}, "When Claude's usage limit is reached"),
         (() => {
@@ -706,7 +707,22 @@ function freeModelsSection() {
   function providerForm(d) {
     const pick = h("select", { class: "input", "aria-label": "Provider" }, ...d.presets.map((p) => h("option", { value: p.id }, p.name)), h("option", { value: "custom" }, "Other (OpenAI-compatible)…"));
     const url = h("input", { class: "input", placeholder: "https://…/v1", "aria-label": "Address" });
-    const model = h("input", { class: "input", placeholder: "model id", "aria-label": "Model" });
+    const model = h("input", { class: "input", placeholder: "model id", "aria-label": "Model", list: "provModels" });
+    const models = h("datalist", { id: "provModels" });
+    const fetchModels = h("button", { class: "btn sm", type: "button", title: "Ask the provider which models it has now", onclick: async () => {
+      const id = pick.value === "custom" ? undefined : pick.value;
+      fetchModels.textContent = "Loading…";
+      try {
+        const r = await api("/api/providers", { action: "models", provider: { id, baseUrl: url.value, apiKey: key.value } });
+        models.replaceChildren(...r.models.map((m) => h("option", { value: m })));
+        toast(r.models.length ? `${r.models.length} models: click the model field to pick one` : "The provider listed no models");
+        if (r.models.length && !r.models.includes(model.value)) model.value = "";
+        model.focus();
+      } catch (e) {
+        toast(e.message, true);
+      }
+      fetchModels.textContent = "Models";
+    } }, "Models");
     const key = h("input", { class: "input", type: "password", placeholder: "API key", autocomplete: "off", "aria-label": "API key" });
     const fill = () => {
       const p = d.presets.find((x) => x.id === pick.value);
@@ -722,7 +738,7 @@ function freeModelsSection() {
       const name = pick.value === "custom" ? (() => { try { return new URL(url.value).host; } catch { return "Custom"; } })() : undefined;
       act({ provider: { id, name, baseUrl: url.value, model: model.value, apiKey: key.value } });
     } }, iconEl("plus"), "Add or update");
-    return h("div", { class: "field" }, h("label", {}, "Add a provider"), h("div", { class: "prov-form" }, pick, url, model, key, add));
+    return h("div", { class: "field" }, h("label", {}, "Add a provider (it is placed by strength: the strongest is tried first)"), h("div", { class: "prov-form" }, pick, url, key, h("div", { style: "display:flex;gap:6px" }, model, fetchModels), models, add));
   }
   api("/api/providers").then(paint).catch(() => box.replaceChildren());
   return box;

@@ -12,14 +12,20 @@ import { countTokens } from "./tokens.js";
 export interface Provider { id: string; name: string; baseUrl: string; model: string; apiKey?: string; enabled: boolean }
 interface Store { providers: Provider[]; searchKey?: string; autoFallback?: boolean }
 
-/** Known providers with a free tier. The user adds a key; Reins does the rest. */
-export const PRESETS: Omit<Provider, "apiKey" | "enabled">[] = [
-  { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
-  { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", model: "llama-3.3-70b" },
-  { id: "gemini", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
-  { id: "openrouter", name: "OpenRouter (free models)", baseUrl: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free" },
-  { id: "ollama", name: "Ollama (this computer)", baseUrl: "http://127.0.0.1:11434/v1", model: "llama3.2" },
+/**
+ * Known providers with a free tier, strongest first. `strength` keeps the fallback order "strongest
+ * first" when providers are added; free plans and model names change often, so the settings page
+ * can ask each provider for its current model list.
+ */
+export const PRESETS: (Omit<Provider, "apiKey" | "enabled"> & { strength: number })[] = [
+  { id: "gemini", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-flash-latest", strength: 100 },
+  { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", strength: 80 },
+  { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", model: "gpt-oss-120b", strength: 78 },
+  { id: "openrouter", name: "OpenRouter (free models)", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-oss-120b:free", strength: 70 },
+  { id: "ollama", name: "Ollama (this computer)", baseUrl: "http://127.0.0.1:11434/v1", model: "llama3.2", strength: 20 },
 ];
+/** Unknown (custom) providers sit between the cloud ones and a local model. */
+const strengthOf = (id: string) => PRESETS.find((p) => p.id === id)?.strength ?? 50;
 
 const file = () => join(HOME, "providers.json");
 
@@ -82,7 +88,12 @@ export function saveProvider(input: Partial<Provider>): void {
     enabled: input.enabled ?? old?.enabled ?? true,
   };
   if (!next.model) throw new Error("model is required");
-  s.providers = old ? s.providers.map((p) => (p.id === id ? next : p)) : [...s.providers, next];
+  if (old) s.providers = s.providers.map((p) => (p.id === id ? next : p));
+  else {
+    // a new provider goes where its strength puts it: the strongest is tried first
+    const at = s.providers.findIndex((p) => strengthOf(p.id) < strengthOf(id));
+    s.providers.splice(at < 0 ? s.providers.length : at, 0, next);
+  }
   save(s);
 }
 
@@ -100,6 +111,26 @@ export function moveProvider(id: string, dir: -1 | 1): void {
   if (i < 0 || j < 0 || j >= s.providers.length) return;
   [s.providers[i], s.providers[j]] = [s.providers[j], s.providers[i]];
   save(s);
+}
+
+/** Puts the list back in "strongest first" order. */
+export function sortByStrength(): void {
+  const s = load();
+  s.providers = s.providers.map((p, i) => ({ p, i })).sort((a, b) => strengthOf(b.p.id) - strengthOf(a.p.id) || a.i - b.i).map((x) => x.p);
+  save(s);
+}
+
+/** Asks a provider which models it serves now (OpenAI-compatible GET /models). */
+export async function listModels(input: { id?: string; baseUrl?: string; apiKey?: string }): Promise<string[]> {
+  const saved = input.id ? load().providers.find((p) => p.id === input.id) : undefined;
+  const preset = PRESETS.find((p) => p.id === input.id);
+  const base = checkBaseUrl(String(input.baseUrl || saved?.baseUrl || preset?.baseUrl || ""));
+  const key = input.apiKey || saved?.apiKey;
+  const res = await fetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`The provider answered ${res.status}${res.status === 401 || res.status === 403 ? " (check the key)" : ""}`);
+  const j = (await res.json()) as { data?: { id?: unknown }[]; models?: { name?: unknown; id?: unknown }[] };
+  const ids = (j.data ?? j.models ?? []).map((m) => String((m as { id?: unknown }).id ?? (m as { name?: unknown }).name ?? "").replace(/^models\//, "")).filter((x) => x && x.length < 120);
+  return [...new Set(ids)].sort().slice(0, 500);
 }
 
 export function setSearchKey(key: string): void {

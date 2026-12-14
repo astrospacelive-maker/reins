@@ -841,3 +841,32 @@ test("chat: when Claude's limit is reached the user is asked, then a free model 
     fake.close();
   }
 });
+
+test("router: the strongest provider is tried first, and providers list their current models", async () => {
+  const router = await import("../dist/router.js");
+  const fake = http.createServer((q, r) => {
+    if (q.url === "/v1/models") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ id: "models/big-1" }, { id: "small-2" }] }));
+    r.writeHead(404).end();
+  });
+  await new Promise((ok) => fake.listen(0, "127.0.0.1", ok));
+  try {
+    assert.deepEqual(router.PRESETS.map((p) => p.id), ["gemini", "groq", "cerebras", "openrouter", "ollama"]);
+    router.saveProvider({ id: "ollama" });
+    router.saveProvider({ id: "groq", apiKey: "k1" });
+    router.saveProvider({ id: "c-local", name: "Local", baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: "x" });
+    router.saveProvider({ id: "gemini", apiKey: "k2" });
+    const order = () => router.listProviders().providers.map((p) => p.id);
+    assert.deepEqual(order(), ["gemini", "groq", "c-local", "ollama"], "added in any order, kept strongest first");
+    router.moveProvider("ollama", -1);
+    router.moveProvider("ollama", -1);
+    assert.equal(order()[1], "ollama");
+    router.sortByStrength();
+    assert.deepEqual(order(), ["gemini", "groq", "c-local", "ollama"]);
+    assert.equal(router.nextProvider().id, "gemini");
+    assert.deepEqual(await router.listModels({ id: "c-local" }), ["big-1", "small-2"]);
+    await assert.rejects(router.listModels({ baseUrl: "http://example.com/v1" }), /https/);
+  } finally {
+    for (const id of ["gemini", "groq", "c-local", "ollama"]) router.removeProvider(id);
+    fake.close();
+  }
+});
