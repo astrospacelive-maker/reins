@@ -1,0 +1,216 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { refine } from "./refine.js";
+import { allSkills, getSkill } from "./skills.js";
+import { logEvent } from "./db.js";
+import { acknowledge, activeLock, checkpoint, finishTask, startTask } from "./supervisor.js";
+import { issueChallenge, submitChallenge } from "./verify.js";
+import { savings } from "./stats.js";
+
+export const VERSION = "0.1.0";
+
+const INSTRUCTIONS = `Reins keeps you efficient and on task for the user.
+1. When the user's request is long or unclear, call refine_prompt and follow the brief it returns.
+2. Load the matching skill with get_skill before domain work (video, code, web-security, ...). Always follow get_skill("core").
+3. For multi-step work: verify_agent_start / verify_agent_submit once, then start_task, then call checkpoint before each significant action.
+4. A "redirect" verdict means change course now. A "strike" is a warning. Three strikes lock every Reins tool until you call acknowledge_correction with the user's goal restated faithfully.
+5. Call finish_task when done. Keep replies short.`;
+
+type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+
+const json = (data: unknown, isError = false): ToolResult => ({
+  content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }],
+  ...(isError ? { isError: true } : {}),
+});
+
+const ALWAYS_ALLOWED = new Set(["acknowledge_correction", "savings_report", "get_skill"]);
+
+/** One server instance per client connection, so verification is per connection. */
+export function createMcpServer(source: "mcp" = "mcp"): McpServer {
+  const server = new McpServer({ name: "reins", version: VERSION }, { instructions: INSTRUCTIONS });
+  let verified = process.env.REINS_REQUIRE_VERIFY === "0";
+  let clientName = "unknown";
+
+  const guard = (tool: string, fn: () => ToolResult): ToolResult => {
+    const lock = activeLock();
+    if (lock && !ALWAYS_ALLOWED.has(tool)) {
+      return json(
+        {
+          refused: true,
+          reason: `Task ${lock.id} is locked: ${lock.lock_reason}`,
+          instruction: `Call acknowledge_correction with task_id "${lock.id}", the user's goal restated, and a corrected plan.`,
+        },
+        true,
+      );
+    }
+    try {
+      return fn();
+    } catch (e) {
+      return json({ error: (e as Error).message }, true);
+    }
+  };
+
+  server.registerTool(
+    "refine_prompt",
+    {
+      title: "Refine a request",
+      description:
+        "Turn the user's raw request into a compact, structured brief (goal, must, must-not, output, open questions, skills). Runs locally and costs no model tokens.",
+      inputSchema: { text: z.string().min(1).max(20000).describe("The user's request, verbatim") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ text }) =>
+      guard("refine_prompt", () => {
+        const r = refine(text);
+        logEvent({
+          kind: "refine",
+          source,
+          tokensBefore: r.tokensBefore,
+          tokensAfter: r.tokensAfter,
+          tokensSaved: Math.max(0, r.tokensBefore - r.tokensAfter),
+          detail: { lang: r.lang, domains: r.domains, clarity: r.clarity },
+        });
+        return json({ brief: r.brief, clarity: r.clarity, tips: r.tips, tokens: { before: r.tokensBefore, after: r.tokensAfter } });
+      }),
+  );
+
+  server.registerTool(
+    "list_skills",
+    {
+      title: "List skills",
+      description: "List the skill libraries (core, code, video, web-security, ui-design, writing, data, deploy, research, image, and user-made).",
+      annotations: { readOnlyHint: true },
+    },
+    async () => guard("list_skills", () => json(allSkills().map((s) => ({ id: s.id, title: s.title, summary: s.summary, source: s.source })))),
+  );
+
+  server.registerTool(
+    "get_skill",
+    {
+      title: "Get a skill",
+      description: "Return the full checklist for one skill. Follow it while doing the work.",
+      inputSchema: { id: z.string().min(1).max(64) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) =>
+      guard("get_skill", () => {
+        const s = getSkill(id);
+        return s ? json(`# ${s.title}\n\n${s.body}`) : json({ error: `No skill "${id}". Call list_skills.` }, true);
+      }),
+  );
+
+  server.registerTool(
+    "verify_agent_start",
+    {
+      title: "Start proof-of-agent check",
+      description: "Get a reverse-CAPTCHA challenge that proves this client is an AI agent. Required once per connection before start_task.",
+      inputSchema: { client: z.string().max(80).optional().describe("Your client name, e.g. claude-code, chatgpt, cursor") },
+    },
+    async ({ client }) =>
+      guard("verify_agent_start", () => {
+        if (client) clientName = client;
+        return json(issueChallenge());
+      }),
+  );
+
+  server.registerTool(
+    "verify_agent_submit",
+    {
+      title: "Submit proof-of-agent answers",
+      description: "Submit answers to the challenge from verify_agent_start, in order.",
+      inputSchema: { challenge_id: z.string().uuid(), answers: z.array(z.string().max(64)).max(50) },
+    },
+    async ({ challenge_id, answers }) =>
+      guard("verify_agent_submit", () => {
+        const r = submitChallenge(challenge_id, answers, clientName);
+        if (r.verified) verified = true;
+        return json({ verified: r.verified, score: r.score, reason: r.reason }, !r.verified);
+      }),
+  );
+
+  server.registerTool(
+    "start_task",
+    {
+      title: "Start a supervised task",
+      description: "Declare the user's goal and your plan. Reins then checks each checkpoint against it.",
+      inputSchema: {
+        goal: z.string().min(3).max(2000).describe("The user's goal in their own words"),
+        plan: z.string().min(3).max(4000).describe("Your short step plan"),
+        scope: z.array(z.string().max(300)).max(50).optional().describe("Path prefixes you may touch, e.g. ['src/', 'README.md']"),
+        forbidden: z.array(z.string().max(200)).max(50).optional().describe("Things the user said not to do"),
+        domain: z.string().max(64).optional(),
+        max_steps: z.number().int().min(1).max(500).optional(),
+      },
+    },
+    async (a) =>
+      guard("start_task", () => {
+        if (!verified) return json({ error: "Verify first: call verify_agent_start, then verify_agent_submit." }, true);
+        const t = startTask({ ...a, maxSteps: a.max_steps, source });
+        return json({ task_id: t.id, max_steps: t.max_steps, note: "Call checkpoint before each significant action." });
+      }),
+  );
+
+  server.registerTool(
+    "checkpoint",
+    {
+      title: "Check an action before doing it",
+      description: "Describe the next significant action (and files it touches). Reins answers ok, redirect, strike or locked. Obey it.",
+      inputSchema: {
+        task_id: z.string().min(1).max(32),
+        action: z.string().min(1).max(2000),
+        files: z.array(z.string().max(300)).max(100).optional(),
+      },
+    },
+    async ({ task_id, action, files }) => guard("checkpoint", () => json(checkpoint(task_id, action, files ?? [], source))),
+  );
+
+  server.registerTool(
+    "acknowledge_correction",
+    {
+      title: "Acknowledge a correction",
+      description: "After a lock: restate the user's original goal faithfully and give a corrected plan to unlock.",
+      inputSchema: {
+        task_id: z.string().min(1).max(32),
+        restated_goal: z.string().min(3).max(2000),
+        new_plan: z.string().min(3).max(4000),
+      },
+    },
+    async ({ task_id, restated_goal, new_plan }) =>
+      guard("acknowledge_correction", () => json(acknowledge(task_id, restated_goal, new_plan, source))),
+  );
+
+  server.registerTool(
+    "finish_task",
+    {
+      title: "Finish a task",
+      description: "Close the task with a one-paragraph summary of what was done and verified.",
+      inputSchema: { task_id: z.string().min(1).max(32), summary: z.string().min(1).max(4000) },
+    },
+    async ({ task_id, summary }) =>
+      guard("finish_task", () => {
+        const t = finishTask(task_id, summary, source);
+        return json({ task_id: t.id, steps: t.steps, strikes: t.strikes, trust: t.trust, status: t.status });
+      }),
+  );
+
+  server.registerTool(
+    "savings_report",
+    {
+      title: "Savings report",
+      description: "Tokens and money saved so far: measured prompt compression plus estimated avoided waste.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => guard("savings_report", () => json(savings())),
+  );
+
+  for (const s of allSkills()) {
+    server.registerResource(
+      `skill-${s.id}`,
+      `reins://skills/${s.id}`,
+      { title: s.title, description: s.summary, mimeType: "text/markdown" },
+      async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: `# ${s.title}\n\n${s.body}` }] }),
+    );
+  }
+
+  return server;
+}

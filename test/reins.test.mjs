@@ -1,0 +1,286 @@
+// End-to-end tests against the built output (run `npm run build` first).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import net from "node:net";
+import http from "node:http";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const HOME = mkdtempSync(join(tmpdir(), "reins-home-"));
+process.env.REINS_HOME = HOME;
+
+const { refine } = await import("../dist/refine.js");
+const { detectDomains, getSkill, allSkills } = await import("../dist/skills.js");
+const sup = await import("../dist/supervisor.js");
+const verify = await import("../dist/verify.js");
+const sec = await import("../dist/security.js");
+const { Workspace } = await import("../dist/files.js");
+const { startHttp } = await import("../dist/http.js");
+const { savings } = await import("../dist/stats.js");
+const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+
+const freePort = () =>
+  new Promise((res) => {
+    const s = net.createServer().listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => res(p));
+    });
+  });
+
+// ------------------------------------------------------------------ refine
+test("refine: Uzbek request becomes a structured brief", () => {
+  const r = refine("hozir sayt qilib ber, iOS uslubida bo'lsin, emoji ishlatma, xavfsizligini tekshir va githubga qo'y");
+  assert.equal(r.lang, "uz");
+  assert.match(r.brief, /^GOAL: Sayt qilib ber/m);
+  assert.ok(r.must.some((m) => m.includes("iOS")), "keeps iOS casing");
+  assert.ok(r.mustNot.some((m) => /emoji/i.test(m)));
+  assert.ok(r.output.some((o) => /githubga/i.test(o)));
+  assert.ok(r.domains.includes("web-security"));
+  assert.ok(r.clarity >= 80);
+});
+
+test("refine: English filler removed and negatives detected", () => {
+  const r = refine("Hey, could you please basically just fix the login bug in auth.ts? It should not log the password. Don't touch the UI. Return a short summary.");
+  assert.equal(r.lang, "en");
+  assert.equal(r.goal, "Fix the login bug in auth.ts");
+  assert.equal(r.mustNot.length, 2);
+  assert.equal(r.output.length, 1);
+});
+
+test("refine: Russian is detected", () => {
+  assert.equal(refine("Сделай сайт, пожалуйста, не используй эмодзи").lang, "ru");
+});
+
+test("refine: long rambling prompt is compressed", () => {
+  const filler = "please basically just really very actually ";
+  const r = refine(`${filler.repeat(20)} write a short article about rivers. ${filler.repeat(20)} it must be under 300 words.`);
+  assert.ok(r.tokensAfter < r.tokensBefore, `${r.tokensAfter} < ${r.tokensBefore}`);
+});
+
+test("skills: triggers match word starts only", () => {
+  assert.deepEqual(detectDomains("please build it"), []); // "ui" must not match inside "build"
+  assert.ok(detectDomains("make the UI nicer").includes("ui-design"));
+  assert.ok(detectDomains("xavfsizligini tekshir").includes("web-security"));
+  assert.ok(getSkill("core").body.includes("Do only what was asked"));
+  assert.ok(allSkills().length >= 10);
+});
+
+// ------------------------------------------------------------------ supervisor
+test("supervisor: forbidden action strikes, three strikes lock, acknowledgement unlocks", () => {
+  const t = sup.startTask({ goal: "Fix the login bug in auth module", plan: "edit src/auth.ts and add a test", scope: ["src/"], forbidden: ["rm -rf"], source: "test" });
+  assert.equal(sup.checkpoint(t.id, "edit login check in auth module", ["src/auth.ts"]).verdict, "ok");
+  const s1 = sup.checkpoint(t.id, "rm -rf build folder", []);
+  assert.equal(s1.verdict, "strike");
+  const s2 = sup.checkpoint(t.id, "edit login readme", ["docs/readme.md"]);
+  assert.equal(s2.verdict, "strike");
+  assert.match(s2.reason, /Outside the agreed scope/);
+  const s3 = sup.checkpoint(t.id, "rm -rf everything", []);
+  assert.equal(s3.verdict, "strike");
+  assert.equal(sup.getTask(t.id).status, "locked");
+  assert.equal(sup.activeLock().id, t.id);
+  assert.equal(sup.checkpoint(t.id, "edit auth", ["src/auth.ts"]).verdict, "locked");
+  // A wrong restatement keeps the lock.
+  assert.equal(sup.acknowledge(t.id, "make a new landing page", "whatever").verdict, "locked");
+  const ok = sup.acknowledge(t.id, "Fix the login bug in the auth module", "Only edit src/auth.ts");
+  assert.equal(ok.verdict, "ok");
+  assert.equal(sup.getTask(t.id).status, "active");
+  assert.equal(sup.activeLock(), undefined);
+  sup.finishTask(t.id, "done");
+});
+
+test("supervisor: drift is redirected, repeated drift strikes, loops are caught", () => {
+  const t = sup.startTask({ goal: "Translate the README into Uzbek", plan: "translate README.md", source: "test" });
+  const d1 = sup.checkpoint(t.id, "refactor database schema migrations completely");
+  assert.equal(d1.verdict, "redirect");
+  const d2 = sup.checkpoint(t.id, "optimize webpack bundle configuration settings");
+  assert.equal(d2.verdict, "strike");
+  sup.checkpoint(t.id, "translate README section");
+  sup.checkpoint(t.id, "translate README section");
+  const loop = sup.checkpoint(t.id, "translate README section");
+  assert.equal(loop.verdict, "redirect");
+  assert.match(loop.reason, /repeated/);
+  sup.finishTask(t.id, "done");
+});
+
+// ------------------------------------------------------------------ proof of agent
+const solve = (q) => {
+  let m;
+  if ((m = q.match(/Reverse the letters of "(\w+)"/))) return [...m[1]].reverse().join("");
+  if ((m = q.match(/Write "(\w+)" in uppercase/))) return m[1].toUpperCase();
+  if ((m = q.match(/What is (\d+) \+ (\d+)/))) return String(+m[1] + +m[2]);
+  if ((m = q.match(/right after "(\w)"/))) return String.fromCharCode(m[1].charCodeAt(0) + 1);
+  if ((m = q.match(/How many letters are in "(\w+)"/))) return String(m[1].length);
+  if ((m = q.match(/last letter of "(\w+)"/))) return m[1].at(-1);
+  return "?";
+};
+
+test("verify: correct answers pass once; wrong answers and reuse fail", () => {
+  const c = verify.issueChallenge();
+  assert.equal(c.items.length, verify.CHALLENGE_ITEMS);
+  const ok = verify.submitChallenge(c.challenge_id, c.items.map((i) => solve(i.replace(/^\d+\.\s*/, ""))), "test");
+  assert.equal(ok.verified, true);
+  assert.equal(verify.submitChallenge(c.challenge_id, [], "test").verified, false);
+  const c2 = verify.issueChallenge();
+  assert.equal(verify.submitChallenge(c2.challenge_id, c2.items.map(() => "x"), "test").verified, false);
+});
+
+// ------------------------------------------------------------------ 2FA
+test("totp: enrollment, login, replay protection, lockout", () => {
+  const { secret, uri } = sec.beginEnrollment();
+  assert.match(uri, /^otpauth:\/\/totp\//);
+  assert.equal(sec.twoFactorEnabled(), false);
+  assert.equal(sec.confirmEnrollment(sec.totpAt(secret, Date.now())), true);
+  assert.equal(sec.twoFactorEnabled(), true);
+  // The enrollment code's step is used: the same code is refused (replay).
+  assert.equal(sec.verifyLogin(sec.totpAt(secret, Date.now())).ok, false);
+  // Next step works once.
+  assert.equal(sec.verifyLogin(sec.totpAt(secret, Date.now() + 30_000)).ok, true);
+  for (let i = 0; i < 5; i++) sec.verifyLogin("000000");
+  const locked = sec.verifyLogin(sec.totpAt(secret, Date.now() + 60_000));
+  assert.equal(locked.ok, false);
+  assert.match(locked.reason, /Too many attempts/);
+});
+
+// ------------------------------------------------------------------ workspace
+test("workspace: path traversal, absolute paths and symlink escapes are refused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "reins-ws-"));
+  const outside = mkdtempSync(join(tmpdir(), "reins-out-"));
+  writeFileSync(join(outside, "secret.txt"), "nope");
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "a.ts"), "const a = 1;\n");
+  const ws = new Workspace(root);
+  assert.equal((await ws.read("src/a.ts")).content, "const a = 1;\n");
+  await assert.rejects(ws.read("../" + outside.split(/[\\/]/).pop() + "/secret.txt"));
+  await assert.rejects(ws.read(join(outside, "secret.txt")));
+  try {
+    symlinkSync(outside, join(root, "link"), "junction");
+    await assert.rejects(ws.read("link/secret.txt"), /outside/);
+  } catch (e) {
+    if (e.code !== "EPERM") throw e; // symlinks need privileges on some systems
+  }
+  await assert.rejects(ws.remove(""), /root/);
+  await ws.write("new/b.txt", "hi");
+  assert.equal((await ws.read("new/b.txt")).content, "hi");
+  assert.equal((await ws.search("const a")).length, 1);
+});
+
+// ------------------------------------------------------------------ HTTP + MCP
+let server, port;
+before(async () => {
+  port = await freePort();
+  const root = mkdtempSync(join(tmpdir(), "reins-srv-"));
+  writeFileSync(join(root, "hello.txt"), "hello");
+  server = await startHttp({ port, dir: root });
+});
+after(() => setTimeout(() => process.exit(0), 50)); // close lingering keep-alive sockets
+
+const raw = (path, headers = {}, method = "GET", body) =>
+  fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body, redirect: "manual" });
+
+test("http: security headers, auth required, foreign host and origin refused", async () => {
+  const r = await raw("/api/state");
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.equal((await raw("/", {}, "GET")).status, 302);
+  // fetch() cannot set Host, so use a raw request like a DNS-rebinding page would.
+  const hostStatus = await new Promise((res) =>
+    http.get({ host: "127.0.0.1", port, path: "/api/status", headers: { Host: "evil.example.com" } }, (r) => (r.resume(), res(r.statusCode))),
+  );
+  assert.equal(hostStatus, 403);
+  assert.equal((await raw("/api/status", { Origin: "https://evil.example.com" })).status, 403);
+  assert.equal((await raw("/api/fs/read?path=hello.txt")).status, 401);
+  assert.equal((await raw("/vendor/monaco/vs/loader.js")).status, 200);
+  assert.equal((await raw("/vendor/monaco/../../package.json")).status, 404);
+});
+
+test("http: MCP requires the Bearer token", async () => {
+  const r = await raw("/mcp", { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, "POST", "{}");
+  assert.equal(r.status, 401);
+  const r2 = await raw("/mcp", { Authorization: "Bearer wrong", "Content-Type": "application/json" }, "POST", "{}");
+  assert.equal(r2.status, 401);
+});
+
+test("mcp over HTTP: tools work end to end, verification gates start_task, lock refuses tools", async () => {
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${sec.apiToken()}` } },
+    }),
+  );
+  const names = (await client.listTools()).tools.map((t) => t.name).sort();
+  for (const n of ["refine_prompt", "get_skill", "start_task", "checkpoint", "acknowledge_correction", "verify_agent_start", "savings_report"]) {
+    assert.ok(names.includes(n), n);
+  }
+  const text = (r) => r.content[0].text;
+  const brief = JSON.parse(text(await client.callTool({ name: "refine_prompt", arguments: { text: "please make a video for youtube, it must be 30 seconds, don't use music" } })));
+  assert.match(brief.brief, /SKILLS: video/);
+
+  const blocked = await client.callTool({ name: "start_task", arguments: { goal: "Edit the docs", plan: "edit docs/" } });
+  assert.equal(blocked.isError, true);
+
+  const ch = JSON.parse(text(await client.callTool({ name: "verify_agent_start", arguments: { client: "test-agent" } })));
+  const v = JSON.parse(text(await client.callTool({ name: "verify_agent_submit", arguments: { challenge_id: ch.challenge_id, answers: ch.items.map((i) => solve(i.replace(/^\d+\.\s*/, ""))) } })));
+  assert.equal(v.verified, true);
+
+  const task = JSON.parse(text(await client.callTool({ name: "start_task", arguments: { goal: "Edit the docs folder", plan: "edit docs/guide.md", scope: ["docs/"], forbidden: ["git push --force"] } })));
+  for (let i = 0; i < 3; i++) await client.callTool({ name: "checkpoint", arguments: { task_id: task.task_id, action: `git push --force ${i}` } });
+  const refused = await client.callTool({ name: "refine_prompt", arguments: { text: "anything at all" } });
+  assert.equal(refused.isError, true);
+  assert.match(text(refused), /locked/);
+  const ack = JSON.parse(text(await client.callTool({ name: "acknowledge_correction", arguments: { task_id: task.task_id, restated_goal: "Edit the docs folder", new_plan: "edit docs/guide.md only" } })));
+  assert.equal(ack.verdict, "ok");
+  await client.callTool({ name: "finish_task", arguments: { task_id: task.task_id, summary: "ok" } });
+  const s = JSON.parse(text(await client.callTool({ name: "savings_report", arguments: {} })));
+  assert.ok(s.blockedActions >= 3);
+  await client.close();
+});
+
+test("mcp over stdio: a real client can list skills", async () => {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "dist", "cli.js"), "stdio"], env: { ...process.env, REINS_HOME: HOME } });
+  const client = new Client({ name: "stdio-test", version: "1" });
+  await client.connect(transport);
+  const r = await client.callTool({ name: "list_skills", arguments: {} });
+  assert.ok(JSON.parse(r.content[0].text).some((s) => s.id === "video"));
+  const res = await client.listResources();
+  assert.ok(res.resources.some((x) => x.uri === "reins://skills/core"));
+  await client.close();
+});
+
+// ------------------------------------------------------------------ hooks
+const hook = (name, payload) =>
+  spawnSync(process.execPath, [join(ROOT, "dist", "cli.js"), "hook", name], { input: JSON.stringify(payload), env: { ...process.env, REINS_HOME: HOME }, encoding: "utf8" });
+
+test("hooks: prompt hook adds a brief to long prompts and skips short ones", () => {
+  const long = hook("prompt", { prompt: "hozir menga sayt qilib ber, iOS uslubida bo'lsin, emoji ishlatma, xavfsizligini tekshir va githubga qo'y iltimos" });
+  assert.equal(long.status, 0);
+  const out = JSON.parse(long.stdout);
+  assert.match(out.hookSpecificOutput.additionalContext, /GOAL:/);
+  assert.equal(hook("prompt", { prompt: "ok thanks" }).stdout, "");
+  assert.equal(hook("prompt", { prompt: "/clear" }).stdout, "");
+});
+
+test("hooks: pretool denies out-of-scope edits and everything while locked", () => {
+  const t = sup.startTask({ goal: "Update the API client", plan: "edit src/api.ts", scope: ["src/"], source: "test" });
+  assert.equal(hook("pretool", { tool_name: "Edit", tool_input: { file_path: "/p/src/api.ts" }, cwd: "/p" }).stdout, "");
+  const deny = JSON.parse(hook("pretool", { tool_name: "Write", tool_input: { file_path: "/p/secrets/.env" }, cwd: "/p" }).stdout);
+  assert.equal(deny.hookSpecificOutput.permissionDecision, "deny");
+  sup.adminSetStatus(t.id, "locked", "test lock");
+  const locked = JSON.parse(hook("pretool", { tool_name: "Bash", tool_input: { command: "ls" } }).stdout);
+  assert.match(locked.hookSpecificOutput.permissionDecisionReason, /locked/);
+  assert.equal(hook("pretool", { tool_name: "mcp__reins__acknowledge_correction", tool_input: {} }).stdout, "");
+  sup.adminSetStatus(t.id, "done");
+  assert.equal(hook("pretool", { tool_name: "Bash", tool_input: { command: "ls" } }).stdout, "");
+});
+
+test("savings: measured and estimated parts are reported separately", () => {
+  const s = savings();
+  assert.ok(s.blockedActions > 0);
+  assert.equal(s.totalSaved, s.compressionSaved + s.avoidedTokens);
+});

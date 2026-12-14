@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reins Studio</title>
+  <link rel="icon" href="/brand/favicon.png" />
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="/vendor/monaco/vs/editor/editor.main.css" />
+  <link rel="stylesheet" href="/app.css" />
+  <script src="/theme.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="titlebar">
+      <div class="brand">
+        <img src="/brand/icon-192.png" alt="" />
+        <span>Reins</span>
+        <span class="ws" id="wsName"></span>
+      </div>
+      <button class="command-center" id="cmdCenter" type="button">
+        <span data-icon="search"></span>
+        <span>Search files and commands</span>
+        <kbd id="kbdHint">Ctrl P</kbd>
+      </button>
+      <div class="title-actions">
+        <button class="pill" id="savedPill" type="button" title="Tokens saved"></button>
+        <button class="icon-btn" id="themeBtn" type="button" title="Theme" data-icon="moon"></button>
+        <button class="icon-btn" id="logoutBtn" type="button" title="Sign out" data-icon="logout"></button>
+      </div>
+    </header>
+
+    <nav class="activitybar" id="activity" aria-label="Views"></nav>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="side-head">
+        <h2 id="sideTitle"></h2>
+        <div id="sideActions"></div>
+      </div>
+      <div class="side-body" id="sideBody"></div>
+      <div class="resizer" id="sideResizer"></div>
+    </aside>
+
+    <main class="workbench">
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div class="editor-host">
+        <div id="monaco"></div>
+        <div class="page hidden" id="page"></div>
+      </div>
+      <div class="panel-resizer" id="panelResizer"></div>
+      <section class="panel" id="panel">
+        <div class="panel-bar">
+          <span class="small muted" style="padding: 0 8px; font-weight: 700; letter-spacing: 0.05em">TERMINAL</span>
+          <div id="termTabs" style="display: flex; gap: 2px; overflow-x: auto"></div>
+          <div class="grow"></div>
+          <button class="chip" data-new="" type="button"><span data-icon="terminal"></span>Shell</button>
+          <button class="chip" data-new="claude" type="button"><span data-icon="spark"></span>Claude</button>
+          <button class="chip" data-new="codex" type="button"><span data-icon="spark"></span>Codex</button>
+          <button class="chip" data-new="gemini" type="button"><span data-icon="spark"></span>Gemini</button>
+          <div class="sep"></div>
+          <button class="icon-btn sm" id="panelToggle" type="button" title="Toggle panel (Ctrl `)" data-icon="chevdown"></button>
+        </div>
+        <div class="composer">
+          <textarea id="composer" rows="1" placeholder="Write to the AI in your own words. Reins turns it into a clear brief before sending."></textarea>
+          <div class="meta" id="composerMeta"></div>
+          <button class="btn" id="refineBtn" type="button" title="Refine (Ctrl Enter)"><span data-icon="wand"></span>Refine</button>
+          <button class="btn primary" id="sendBtn" type="button" title="Send to terminal (Ctrl Shift Enter)"><span data-icon="send"></span>Send</button>
+        </div>
+        <div class="terms" id="terms"><div class="empty muted" id="termEmpty">Open a terminal: Shell, Claude, Codex or Gemini.</div></div>
+      </section>
+    </main>
+
+    <footer class="statusbar" id="status">
+      <span class="item" id="stWs"><span data-icon="folder"></span><span></span></span>
+      <span class="item" id="stTask"></span>
+      <span class="grow"></span>
+      <span class="item" id="stPos"></span>
+      <span class="item" id="stLang"></span>
+      <span class="item" id="stSaved"><span data-icon="leaf"></span><span></span></span>
+    </footer>
+  </div>
+
+  <script src="/vendor/xterm/lib/xterm.js"></script>
+  <script src="/vendor/xterm-fit/lib/addon-fit.js"></script>
+  <script src="/vendor/xterm-links/lib/addon-web-links.js"></script>
+  <script src="/vendor/monaco/vs/loader.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

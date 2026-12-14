@@ -1,0 +1,249 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createReadStream, existsSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { WebSocketServer } from "ws";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { createMcpServer, VERSION } from "./mcp.js";
+import {
+  apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
+  securityHeaders, sessionCookie, sessionOf, twoFactorEnabled, verifyLogin,
+} from "./security.js";
+import { refine } from "./refine.js";
+import { allSkills, getSkill, PKG_ROOT, USER_SKILLS_DIR } from "./skills.js";
+import { logEvent, recentEvents } from "./db.js";
+import { adminSetStatus, listTasks, startTask } from "./supervisor.js";
+import { savings } from "./stats.js";
+import { Workspace } from "./files.js";
+import { attachTerminal, AI_CLIS, terminalsAvailable } from "./terminal.js";
+import { connectConfigs } from "./connect.js";
+
+const require = createRequire(import.meta.url);
+/** Folder of an installed package, even when its "exports" hide package.json. */
+function pkgDir(name: string): string {
+  const searchFrom = require.resolve.paths(name) ?? [];
+  for (const base of searchFrom) {
+    const dir = join(base, ...name.split("/"));
+    if (existsSync(join(dir, "package.json"))) return dir;
+  }
+  return dirname(require.resolve(`${name}/package.json`));
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+};
+
+export interface ServeOptions {
+  port: number;
+  dir: string;
+}
+
+export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
+  const ws = new Workspace(opts.dir);
+  const DASH = join(PKG_ROOT, "dashboard");
+  const STATIC_ROOTS: Record<string, string> = {
+    "/vendor/monaco/": join(pkgDir("monaco-editor"), "min"),
+    "/vendor/xterm/": pkgDir("@xterm/xterm"),
+    "/vendor/xterm-fit/": pkgDir("@xterm/addon-fit"),
+    "/vendor/xterm-links/": pkgDir("@xterm/addon-web-links"),
+    "/": DASH,
+  };
+  const mcpTransports = new Map<string, StreamableHTTPServerTransport>();
+
+  const send = (res: ServerResponse, code: number, body: unknown) => {
+    res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(body));
+  };
+
+  const serveStatic = (req: IncomingMessage, res: ServerResponse, path: string): boolean => {
+    for (const [prefix, root] of Object.entries(STATIC_ROOTS)) {
+      if (!path.startsWith(prefix)) continue;
+      const rel = decodeURIComponent(path.slice(prefix.length)) || "index.html";
+      const abs = resolve(root, rel);
+      if (!(abs === root || abs.startsWith(root + sep))) return false;
+      if (!existsSync(abs) || !statSync(abs).isFile()) continue;
+      res.writeHead(200, { "Content-Type": MIME[extname(abs)] ?? "application/octet-stream" });
+      createReadStream(abs).pipe(res);
+      return true;
+    }
+    return false;
+  };
+
+  const handleMcp = async (req: IncomingMessage, res: ServerResponse) => {
+    if (!hasBearer(req)) return send(res, 401, { error: "Missing or wrong Bearer token. Run: reins token" });
+    const sid = req.headers["mcp-session-id"] as string | undefined;
+    const body = req.method === "POST" ? await readJson(req) : undefined;
+    let transport = sid ? mcpTransports.get(sid) : undefined;
+    if (!transport) {
+      if (req.method !== "POST" || !isInitializeRequest(body)) {
+        return send(res, 400, { jsonrpc: "2.0", error: { code: -32000, message: "No valid session" }, id: null });
+      }
+      transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id) => {
+          mcpTransports.set(id, transport!);
+        },
+      });
+      transport.onclose = () => {
+        if (transport!.sessionId) mcpTransports.delete(transport!.sessionId);
+      };
+      await createMcpServer().connect(transport);
+    }
+    await transport.handleRequest(req, res, body);
+  };
+
+  const api = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
+    const p = url.pathname;
+    const m = req.method ?? "GET";
+    const q = (k: string) => url.searchParams.get(k) ?? "";
+
+    if (p === "/api/login" && m === "POST") {
+      const { code } = (await readJson(req, 1000)) as { code?: string };
+      const r = verifyLogin(String(code ?? ""));
+      if (!r.ok) return send(res, 401, { error: r.reason });
+      res.setHeader("Set-Cookie", sessionCookie(createSession()));
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/status") return send(res, 200, { twoFactor: twoFactorEnabled(), signedIn: !!sessionOf(req), version: VERSION });
+
+    const sid = sessionOf(req);
+    if (!sid) return send(res, 401, { error: "Sign in required" });
+    // State-changing requests must come from our own page.
+    if (m !== "GET" && !req.headers.origin) return send(res, 403, { error: "Origin required" });
+
+    if (p === "/api/logout" && m === "POST") {
+      endSession(sid);
+      res.setHeader("Set-Cookie", sessionCookie("", true));
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/state") {
+      return send(res, 200, {
+        workspace: ws.name,
+        savings: savings(),
+        tasks: listTasks(30),
+        events: recentEvents(60),
+        terminals: terminalsAvailable(),
+        clis: Object.keys(AI_CLIS),
+        platform: process.platform,
+      });
+    }
+    if (p === "/api/refine" && m === "POST") {
+      const { text } = (await readJson(req)) as { text?: string };
+      if (!text || typeof text !== "string") return send(res, 400, { error: "text required" });
+      const r = refine(text);
+      logEvent({
+        kind: "refine",
+        source: "dashboard",
+        tokensBefore: r.tokensBefore,
+        tokensAfter: r.tokensAfter,
+        tokensSaved: Math.max(0, r.tokensBefore - r.tokensAfter),
+        detail: { lang: r.lang, domains: r.domains, clarity: r.clarity },
+      });
+      return send(res, 200, r);
+    }
+    if (p === "/api/skills") return send(res, 200, allSkills());
+    if (p.startsWith("/api/skills/") && m === "GET") {
+      const s = getSkill(p.slice(12));
+      return s ? send(res, 200, s) : send(res, 404, { error: "Not found" });
+    }
+    if (p === "/api/skills" && m === "POST") {
+      const { id, title, summary, triggers, body } = (await readJson(req)) as Record<string, string>;
+      if (!/^[a-z0-9-]{2,40}$/.test(String(id))) return send(res, 400, { error: "id: 2-40 chars, a-z 0-9 -" });
+      const clean = (s: unknown) => String(s ?? "").replace(/[\r\n]+/g, " ").slice(0, 300);
+      const md = `---\nid: ${id}\ntitle: ${clean(title)}\nsummary: ${clean(summary)}\ntriggers: ${clean(triggers)}\n---\n${String(body ?? "").slice(0, 50_000)}\n`;
+      writeFileSync(join(USER_SKILLS_DIR, `${id}.md`), md, "utf8");
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/tasks" && m === "POST") {
+      const a = (await readJson(req)) as { goal?: string; plan?: string; scope?: string[]; forbidden?: string[]; maxSteps?: number };
+      if (!a.goal) return send(res, 400, { error: "goal required" });
+      const t = startTask({
+        goal: String(a.goal).slice(0, 2000),
+        plan: String(a.plan ?? a.goal).slice(0, 4000),
+        scope: Array.isArray(a.scope) ? a.scope.map(String).slice(0, 50) : [],
+        forbidden: Array.isArray(a.forbidden) ? a.forbidden.map(String).slice(0, 50) : [],
+        maxSteps: Number(a.maxSteps) || 25,
+        source: "dashboard",
+      });
+      return send(res, 200, t);
+    }
+    const tm = p.match(/^\/api\/tasks\/([\w-]{1,32})\/(lock|unlock|finish)$/);
+    if (tm && m === "POST") {
+      const status = tm[2] === "lock" ? "locked" : tm[2] === "unlock" ? "active" : "done";
+      const t = adminSetStatus(tm[1], status);
+      return t ? send(res, 200, t) : send(res, 404, { error: "Not found" });
+    }
+    if (p === "/api/fs/list") return send(res, 200, await ws.list(q("path")));
+    if (p === "/api/fs/read") return send(res, 200, await ws.read(q("path")));
+    if (p === "/api/fs/files") return send(res, 200, await ws.allFiles());
+    if (p === "/api/fs/search") return send(res, 200, await ws.search(q("q")));
+    if (p.startsWith("/api/fs/") && m === "POST") {
+      const b = (await readJson(req, 10_000_000)) as Record<string, string>;
+      if (p === "/api/fs/write") await ws.write(b.path, b.content);
+      else if (p === "/api/fs/mkdir") await ws.mkdir(b.path);
+      else if (p === "/api/fs/rename") await ws.rename(b.from, b.to);
+      else if (p === "/api/fs/delete") await ws.remove(b.path);
+      else return send(res, 404, { error: "Not found" });
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/connect") {
+      const port = Number(req.headers.host?.split(":")[1] ?? opts.port);
+      return send(res, 200, connectConfigs(port, apiToken()));
+    }
+    if (p === "/api/token/rotate" && m === "POST") {
+      rotateApiToken();
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: "Not found" });
+  };
+
+  const server = createServer(async (req, res) => {
+    securityHeaders(res);
+    try {
+      if (!isLocalRequest(req)) return send(res, 403, { error: "Forbidden host or origin" });
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/mcp") return await handleMcp(req, res);
+      if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+      if (req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
+      if (url.pathname === "/" || url.pathname === "/index.html") {
+        if (!sessionOf(req)) {
+          res.writeHead(302, { Location: "/login.html" });
+          return res.end();
+        }
+      }
+      if (serveStatic(req, res, url.pathname)) return;
+      send(res, 404, { error: "Not found" });
+    } catch (e) {
+      if (!res.headersSent) send(res, 400, { error: (e as Error).message });
+      else res.end();
+    }
+  });
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 });
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const okOrigin = !!req.headers.origin && isLocalRequest(req);
+    if (url.pathname !== "/ws/term" || !okOrigin || !sessionOf(req)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (client) => attachTerminal(client, ws.root, url.searchParams.get("cli") ?? undefined));
+  });
+
+  return new Promise((resolveP, reject) => {
+    server.once("error", reject);
+    server.listen(opts.port, "127.0.0.1", () => resolveP({ url: `http://127.0.0.1:${opts.port}` }));
+  });
+}

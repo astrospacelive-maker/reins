@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reins — Sign in</title>
+  <link rel="icon" href="/brand/favicon.png" />
+  <link rel="stylesheet" href="/app.css" />
+  <script src="/theme.js"></script>
+</head>
+<body class="login">
+  <main class="login-card">
+    <img src="/brand/icon-192.png" alt="Reins" />
+    <h1>Reins Studio</h1>
+    <p id="hint">Enter the 6-digit code from your authenticator app.</p>
+    <form id="form" autocomplete="off">
+      <div class="otp" id="otp"></div>
+      <div class="err" id="err" role="alert"></div>
+      <button class="btn primary" id="go" type="submit">Sign in</button>
+    </form>
+  </main>
+  <script src="/login.js"></script>
+</body>
+</html>
