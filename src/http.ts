@@ -456,7 +456,10 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
   });
 
   return new Promise((resolveP, reject) => {
-    server.once("error", reject);
+    server.once("error", (e: NodeJS.ErrnoException) =>
+      reject(e.code === "EADDRINUSE"
+        ? new Error(`port ${opts.port} is already in use, probably by Reins started earlier (an older copy keeps the old version running). Stop it (Ctrl+C in its window, or close that terminal) and run reins serve again, or pick another port: reins serve --port ${opts.port + 1}`)
+        : e));
     server.listen(opts.port, "127.0.0.1", () => resolveP({ url: `http://127.0.0.1:${opts.port}` }));
   });
 }
