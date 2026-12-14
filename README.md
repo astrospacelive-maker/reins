@@ -73,6 +73,37 @@ status bar, a guided tour and the Reins Glass themes. Extensions install from Op
 
 ![Prompt Studio, light](docs/screenshots/prompt-studio-light.png)
 
+## Reins Socials
+
+A place for founders, developers, marketers and investors, inside Reins (the **Reins Socials** button at the top):
+
+- **First-run intro**: hello in 16 languages, your name, your role (founder, developer with its kind, marketer,
+  investor) and the look. Founders and developers land in the studio; marketers and investors in Socials.
+- **Feed** with votes and threaded replies, **spaces** with live chat (General, Show your startup, Dev help,
+  Marketing, Investors, News), **direct messages**, follow and unfollow, people search, notifications.
+- **Startups**: stage, industry, what you are raising, who you are looking for. Developers and marketers can
+  **ask to join**; founders post updates about them.
+- **Team rooms** (closed, founders create them): chat, meetings, and **shared code**. Developers propose a change,
+  others review it line by line, and someone other than the author merges it. Files come from your project and
+  can be applied back to it. Marketers see the room's chat only; investors are never added to rooms.
+- **Calendar**: meetings (private, with invites or a room) and public events, with RSVPs.
+- **Pitch decks**: founders share a PDF with every investor on the hub or only the ones they pick, and see who
+  opened it. Investors see only decks shared with them and can say **I'm interested** (it opens a conversation).
+
+All rules are enforced on the server. Start on your own computer, then let your team in:
+
+```bash
+reins hub --host 0.0.0.0        # prints the address and a join code; data stays in ~/.reins/social.db
+```
+
+Each person joins from **Socials > Join a team hub** with that address and code. For a hub on the internet put it
+behind HTTPS (plain http is only accepted on your own network). The key that signs you in stays in Reins on your
+computer, never in the browser.
+
+| Home | Code review in a team room |
+| --- | --- |
+| ![Reins Socials](docs/screenshots/socials-home.png) | ![Code review](docs/screenshots/socials-review.png) |
+
 ## Install
 
 Requirements: **Node.js 22.5 or newer** on macOS, Windows or Linux.
@@ -107,6 +138,7 @@ reins token [--rotate]                                   Show (or rotate) the MC
 reins setup                                              Print setup for every AI client
 reins refine "<text>"                                    Refine a request in the terminal
 reins stats                                              Tokens and money saved
+reins hub [--port 7900] [--host 0.0.0.0]                 Share Reins Socials with your team (join code)
 reins hook prompt|pretool                                Claude Code hook handlers
 reins scan <file|folder>                                 Safety-scan skills, extensions or any text (exit 1 if blocked)
 reins map [folder] [--query <words>]                     Print the code map the AI sees

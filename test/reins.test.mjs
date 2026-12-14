@@ -993,3 +993,141 @@ test("settings: profile is validated and private, system info, speed test, clear
   const { speed } = await import("../dist/netspeed.js");
   void speed;
 });
+
+// ------------------------------------------------------------------ Reins Socials
+test("socials: hub join code, role rules for rooms, code review and decks, private meetings", async () => {
+  const { startHub, joinCode } = await import("../dist/hub.js");
+  const hub = await startHub({ port: 0, host: "127.0.0.1" });
+  const base = hub.url;
+  const call = async (path, { token, body, method } = {}) => {
+    const r = await fetch(`${base}/v1${path}`, { method: method || (body ? "POST" : "GET"), headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const type = r.headers.get("content-type") || "";
+    return { status: r.status, body: type.includes("json") ? await r.json() : Buffer.from(await r.arrayBuffer()), type };
+  };
+  const code = joinCode();
+  assert.equal(code, hub.code);
+  assert.equal((await call("/signup", { body: { handle: "nope_1", name: "N", role: "founder" } })).status, 403, "join code required");
+  assert.equal((await call("/signup", { body: { handle: "nope_2", name: "N", role: "founder", code: "WRONG" } })).status, 403);
+  const join = async (handle, role, extra = {}) => {
+    const r = await call("/signup", { body: { handle, name: handle.toUpperCase(), role, code: code.toLowerCase(), ...extra } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body.token;
+  };
+  const F = await join("fay_founder", "founder");
+  const D = await join("dev_one", "developer", { devType: "backend" });
+  const D2 = await join("dev_two", "developer", { devType: "frontend" });
+  const M = await join("mia_mkt", "marketer");
+  const I = await join("ivan_inv", "investor");
+  const I2 = await join("ina_inv", "investor");
+  assert.equal((await call("/signup", { body: { handle: "dev_one", name: "X", role: "developer", devType: "data", code } })).status, 409, "handle taken");
+  assert.equal((await call("/me")).status, 401, "a key is needed");
+  assert.equal((await call("/me", { token: "a".repeat(64) })).status, 401);
+  assert.equal((await call("/me", { token: F })).body.admin, 1, "the first person is the admin");
+
+  // follow, post, vote, reply
+  assert.equal((await call("/people/fay_founder/follow", { token: D, body: {} })).body.followed, true);
+  const notes = (await call("/notifications", { token: F })).body;
+  assert.ok(notes.some((n) => n.kind === "follow"));
+  const st = (await call("/startups", { token: F, body: { name: "Acme", stage: "seed", looking: "backend developer, designer", website: "https://acme.example" } })).body;
+  assert.equal((await call("/startups", { token: D, body: { name: "Nope" } })).status, 403, "only founders add startups");
+  const post = (await call("/posts", { token: F, body: { space: "showcase", title: "Acme is live", body: "We launched", startupId: st.id } })).body;
+  assert.equal(post.kind, "showcase");
+  assert.equal((await call(`/posts/${post.id}/vote`, { token: D, body: { value: 1 } })).body.score, 1);
+  await call(`/posts/${post.id}/comments`, { token: D, body: { body: "Congrats" } });
+  assert.equal((await call(`/posts/${post.id}`, { token: M })).body.comments.length, 1);
+  assert.equal((await call(`/startups/${st.id}/join`, { token: D2, body: { note: "React, 5 years" } })).status, 200);
+  assert.ok((await call("/dms", { token: F })).body.some((d) => d.with.handle === "dev_two"), "join request arrives as a message");
+
+  // rooms: founders create, investors never join, marketers see chat but no code
+  assert.equal((await call("/rooms", { token: D, body: { name: "Mine" } })).status, 403);
+  const room = (await call("/rooms", { token: F, body: { name: "Core", startupId: st.id } })).body;
+  for (const h of ["dev_one", "dev_two", "mia_mkt"]) assert.equal((await call(`/rooms/${room.id}/invite`, { token: F, body: { handle: h } })).status, 200);
+  assert.equal((await call(`/rooms/${room.id}/invite`, { token: F, body: { handle: "ivan_inv" } })).status, 400, "no investors in rooms");
+  assert.equal((await call(`/rooms/${room.id}`, { token: I })).status, 403, "outsiders cannot open the room");
+  assert.equal((await call(`/chat/room/${room.id}`, { token: M, body: { body: "Launch plan ready" } })).status, 200, "marketer chats");
+  assert.equal((await call(`/rooms/${room.id}/files`, { token: M })).status, 403, "marketer sees no code");
+  const file = (await call(`/rooms/${room.id}/files`, { token: D, body: { path: "src/app.ts", content: "let a = 1;\n" } })).body;
+  assert.equal((await call(`/rooms/${room.id}/files`, { token: D, body: { path: "../etc/passwd", content: "x" } })).status, 400);
+  const pr = (await call(`/rooms/${room.id}/files/${file.id}/propose`, { token: D, body: { content: "let a = 2;\n", note: "bump" } })).body;
+  assert.equal((await call(`/rooms/${room.id}/proposals/${pr.id}/merge`, { token: D, body: {} })).status, 403, "nobody merges their own change");
+  await call(`/rooms/${room.id}/proposals/${pr.id}/review`, { token: D2, body: { body: "Looks good", line: 1 } });
+  const pr2 = (await call(`/rooms/${room.id}/files/${file.id}/propose`, { token: D2, body: { content: "let a = 3;\n" } })).body;
+  assert.equal((await call(`/rooms/${room.id}/proposals/${pr.id}/merge`, { token: D2, body: {} })).body.status, "merged", "another developer merges");
+  const after = (await call(`/rooms/${room.id}/files/${file.id}`, { token: F })).body;
+  assert.deepEqual([after.version, after.content], [2, "let a = 2;\n"]);
+  assert.equal((await call(`/rooms/${room.id}/proposals/${pr2.id}/merge`, { token: F, body: {} })).status, 409, "stale change needs a look first");
+  assert.equal((await call(`/rooms/${room.id}/proposals/${pr2.id}/merge`, { token: F, body: { force: true } })).body.status, "merged");
+
+  // meetings: private to the room
+  const t0 = Date.now() + 86_400_000;
+  const ev = (await call("/events", { token: F, body: { title: "Sync", start: t0, end: t0 + 3_600_000, kind: "meeting", roomId: room.id } })).body;
+  assert.ok((await call("/events", { token: M })).body.some((e) => e.id === ev.id), "room members see it");
+  assert.ok(!(await call("/events", { token: I })).body.some((e) => e.id === ev.id), "others do not");
+  assert.equal((await call(`/events/${ev.id}/rsvp`, { token: I, body: { rsvp: "yes" } })).status, 403);
+
+  // pitch decks: founder and the investors it is shared with
+  const pdf = Buffer.from("%PDF-1.4\n% test deck\n").toString("base64");
+  assert.equal((await call("/decks", { token: F, body: { title: "Seed", mime: "application/pdf", data: Buffer.from("not a pdf").toString("base64") } })).status, 400);
+  const deck = (await call("/decks", { token: F, body: { title: "Seed", mime: "application/pdf", data: pdf, audience: "selected", investors: ["ivan_inv"] } })).body;
+  assert.equal((await call("/decks", { token: D })).status, 403, "developers do not see decks");
+  assert.equal((await call("/decks", { token: I2 })).body.length, 0);
+  assert.equal((await call(`/decks/${deck.id}/file`, { token: I2 })).status, 403, "not shared with this investor");
+  const f = await call(`/decks/${deck.id}/file`, { token: I });
+  assert.equal(f.status, 200);
+  assert.equal(f.body.subarray(0, 5).toString(), "%PDF-");
+  assert.equal((await call("/decks", { token: F })).body[0].viewers, 1, "the founder sees who opened it");
+  assert.equal((await call(`/decks/${deck.id}/interest`, { token: I, body: {} })).status, 200);
+  assert.equal((await call(`/decks/${deck.id}/interest`, { token: I2, body: {} })).status, 403);
+
+  // DMs are private to the two people
+  await call("/chat/dm/ivan_inv", { token: F, body: { body: "Thanks for looking" } });
+  assert.ok((await call("/chat/dm/fay_founder", { token: I })).body.some((m) => m.body === "Thanks for looking"));
+  assert.ok(!(await call("/chat/dm/ivan_inv", { token: D })).body.some((m) => m.body === "Thanks for looking"));
+});
+
+test("socials: Reins joins with the profile, keeps the key server-side, works with a team hub", async () => {
+  const { startHub } = await import("../dist/hub.js");
+  const { checkHub } = await import("../dist/socialclient.js");
+  assert.throws(() => checkHub("http://example.com"), /https/);
+  assert.throws(() => checkHub("https://u:p@hub.example.com"), /password/);
+  assert.equal(checkHub("http://192.168.1.5:7900/"), "http://192.168.1.5:7900");
+  const port = await freePort();
+  await startHttp({ port, dir: mkdtempSync(join(tmpdir(), "reins-social-")) });
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+  const call = async (path, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: body ? "POST" : "GET", headers: { Cookie: cookie, Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const type = r.headers.get("content-type") || "";
+    return { status: r.status, body: type.includes("json") ? await r.json() : Buffer.from(await r.arrayBuffer()), type };
+  };
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/social/me`)).status, 401, "needs the 2FA session");
+  assert.equal((await fetch(`http://127.0.0.1:${port}/social.html`, { redirect: "manual" })).status, 302);
+  const prof = await import("../dist/profile.js");
+  prof.saveProfile({ name: "", handle: "", role: "" });
+  await call("/api/social/leave", {});
+  assert.equal((await call("/api/social/feed")).body.join, true, "asks to join first");
+  assert.equal((await call("/api/social/connect", {})).status, 400, "profile first");
+  prof.saveProfile({ name: "Ada Lovelace", handle: "ada_local", role: "founder", avatar: "data:image/png;base64,iVBORw0KGgo=", color: "#5bb98c" });
+  const st = (await call("/api/social/connect", {})).body;
+  assert.deepEqual([st.connected, st.local], [true, true]);
+  assert.ok(!JSON.stringify(st).match(/[a-f0-9]{64}/), "the key never reaches the browser");
+  const me = (await call("/api/social/me")).body;
+  assert.deepEqual([me.handle, me.role, me.color, me.has_avatar], ["ada_local", "founder", "#5bb98c", true]);
+  const avatar = await call("/api/social/avatar/ada_local");
+  assert.equal(avatar.type, "image/png");
+  prof.saveProfile({ headline: "Building Acme" });
+  const { syncProfile } = await import("../dist/socialclient.js");
+  await syncProfile();
+  assert.equal((await call("/api/social/me")).body.headline, "Building Acme", "profile changes reach Socials");
+  assert.equal((await call("/api/social/connect", {})).body.connected, true, "joining again on this computer keeps the account");
+
+  // A team hub over the network (same machine here).
+  const hub = await startHub({ port: 0, host: "127.0.0.1" });
+  prof.saveProfile({ handle: "ada_team", role: "developer", devType: "full-stack" });
+  assert.equal((await call("/api/social/connect", { hub: hub.url, code: "WRONG" })).status, 400);
+  const remote = (await call("/api/social/connect", { hub: hub.url, code: hub.code })).body;
+  assert.deepEqual([remote.connected, remote.local, remote.hub], [true, false, hub.url]);
+  assert.equal((await call("/api/social/me")).body.handle, "ada_team", "calls go to the team hub");
+  assert.equal((await call("/api/social/rooms", { name: "x" })).status, 403, "the hub enforces roles");
+  if (process.platform !== "win32") assert.equal((await import("node:fs")).statSync(join(HOME, "social.json")).mode & 0o777, 0o600);
+  await call("/api/social/leave", {});
+});

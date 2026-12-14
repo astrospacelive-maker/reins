@@ -496,4 +496,9 @@ addEventListener("offline", paintNet);
   applyRole();
   startNet();
   if (pref("aiOpen", "1") === "0") (setDock(false), renderLayoutToggles());
+  // Links from Reins Socials: /lite#profile opens the profile editor.
+  if (location.hash === "#profile") {
+    history.replaceState(null, "", location.pathname);
+    openProfile(true);
+  }
 })();

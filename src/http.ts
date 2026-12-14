@@ -13,6 +13,7 @@ import { setMapRoot } from "./codemap.js";
 import { listProviders, moveProvider, removeProvider, resetCooldowns, saveProvider, setAutoFallback, setSearchKey, sortByStrength, listModels, testProvider } from "./router.js";
 import { attachChat, clearChats, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
 import { getProfile, saveProfile } from "./profile.js";
+import { socialCall, socialConnect, socialLeave, socialStatus, syncProfile } from "./socialclient.js";
 import { speed } from "./netspeed.js";
 import { platform, arch, release } from "node:os";
 import {
@@ -276,10 +277,33 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
     if (p === "/api/profile" && m === "GET") return send(res, 200, getProfile());
     if (p === "/api/profile" && m === "POST") {
       try {
-        return send(res, 200, saveProfile((await readJson(req, 1_000_000)) as Record<string, unknown>));
+        const saved = saveProfile((await readJson(req, 1_000_000)) as Record<string, unknown>);
+        void syncProfile();
+        return send(res, 200, saved);
       } catch (e) {
         return send(res, 400, { error: (e as Error).message });
       }
+    }
+    // Reins Socials: the hub on this computer or the team hub; its key never reaches the browser.
+    if (p === "/api/social/status" && m === "GET") return send(res, 200, { ...socialStatus(), role: getProfile().role });
+    if (p === "/api/social/connect" && m === "POST") {
+      try {
+        return send(res, 200, await socialConnect((await readJson(req, 10_000)) as { hub?: string; code?: string }));
+      } catch (e) {
+        return send(res, 400, { error: (e as Error).message });
+      }
+    }
+    if (p === "/api/social/leave" && m === "POST") return send(res, 200, socialLeave());
+    if (p.startsWith("/api/social/")) {
+      const sp = p.slice("/api/social".length);
+      const b = m === "POST" ? ((await readJson(req, sp === "/decks" ? 22_000_000 : 1_500_000)) as Record<string, unknown>) : undefined;
+      const r = await socialCall(m, sp, url.searchParams, b).catch((e: Error) => ({ status: 502, body: { error: e.message } }) as { status: number; body: unknown; raw?: Buffer; type?: string });
+      if (r.raw) {
+        res.writeHead(r.status, { "Content-Type": r.type ?? "application/octet-stream", "Content-Disposition": "inline", "Cache-Control": "private, max-age=60" });
+        res.end(r.raw);
+        return;
+      }
+      return send(res, r.status, r.body);
     }
     if (p === "/api/netspeed" && m === "GET") return send(res, 200, await speed({ force: q("force") === "1", full: q("full") === "1" }));
     if (p === "/api/system" && m === "GET") {
@@ -351,7 +375,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         res.writeHead(200, { "Content-Type": MIME[extname(abs)] ?? "application/octet-stream" });
         return void createReadStream(abs).pipe(res);
       }
-      if (url.pathname === "/welcome.html" && !sessionOf(req)) {
+      if ((url.pathname === "/welcome.html" || url.pathname === "/social.html") && !sessionOf(req)) {
         res.writeHead(302, { Location: "/login.html" });
         return res.end();
       }
@@ -361,8 +385,14 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
           return res.end();
         }
         // First visit: the intro asks for a name and a role before the studio opens.
-        if (!getProfile().onboarded) {
+        const prof = getProfile();
+        if (!prof.onboarded) {
           res.writeHead(302, { Location: "/welcome.html" });
+          return res.end();
+        }
+        // Marketers and investors start in Reins Socials; the studio stays one click away (/lite).
+        if (url.pathname === "/" && (prof.role === "marketer" || prof.role === "investor")) {
+          res.writeHead(302, { Location: "/social.html" });
           return res.end();
         }
         // The full VS Code studio is the default once its engine runs; /lite keeps the light one.

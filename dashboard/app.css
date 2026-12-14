@@ -181,6 +181,10 @@ kbd {
   font-size: 12px;
 }
 .pill svg.i { width: 15px; height: 15px; }
+.socials-pill { text-decoration: none; color: var(--text); font-weight: 600; }
+.socials-pill svg.i { color: var(--accent); }
+.socials-pill:hover { background: var(--glass-strong); }
+@media (max-width: 1100px) { .socials-pill span:last-child { display: none; } }
 .icon-btn {
   display: inline-grid;
   place-items: center;

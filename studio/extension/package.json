@@ -38,7 +38,8 @@
       { "command": "reins.showSavings", "title": "What did I save?", "category": "Reins" },
       { "command": "reins.openPreview", "title": "Preview a web page or local app", "category": "Reins", "icon": "$(globe)" },
       { "command": "reins.tour", "title": "Show the guide", "category": "Reins", "icon": "$(question)" },
-      { "command": "reins.refresh", "title": "Refresh", "category": "Reins", "icon": "$(refresh)" }
+      { "command": "reins.refresh", "title": "Refresh", "category": "Reins", "icon": "$(refresh)" },
+      { "command": "reins.openSocials", "title": "Open Reins Socials", "category": "Reins", "icon": "$(comment-discussion)" }
     ],
     "menus": {
       "view/title": [

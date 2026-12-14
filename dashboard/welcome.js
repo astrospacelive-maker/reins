@@ -315,7 +315,7 @@
   /** Founders and developers start in the studio; marketers and investors in Socials. */
   function dest() {
     const social = st.role === "marketer" || st.role === "investor";
-    return social && window.REINS_SOCIAL ? { href: "/social.html", label: "Open Reins Socials" } : { href: "/", label: "Open Reins" };
+    return social ? { href: "/social.html", label: "Open Reins Socials" } : { href: "/", label: "Open Reins" };
   }
 
   async function finish(skipped, btn, err) {

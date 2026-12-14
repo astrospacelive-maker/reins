@@ -270,7 +270,14 @@ function activate(context) {
   statusSaved = vscode.window.createStatusBarItem("reins.saved", vscode.StatusBarAlignment.Right, 100);
   statusSaved.name = "Reins savings";
   statusSaved.command = "reins.showSavings";
-  context.subscriptions.push(statusTask, statusSaved);
+  // Reins Socials: feed, chat, team rooms, calendar and pitch decks, one click away.
+  const statusSocial = vscode.window.createStatusBarItem("reins.socials", vscode.StatusBarAlignment.Right, 101);
+  statusSocial.name = "Reins Socials";
+  statusSocial.text = "$(comment-discussion) Reins Socials";
+  statusSocial.tooltip = "Open Reins Socials: feed, chat, team rooms, calendar";
+  statusSocial.command = "reins.openSocials";
+  statusSocial.show();
+  context.subscriptions.push(statusTask, statusSaved, statusSocial);
 
   // Skills open as read-only Markdown documents.
   const skillDocs = new (class {
@@ -282,6 +289,7 @@ function activate(context) {
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider("reins-skill", skillDocs));
 
   const cmd = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
+  cmd("reins.openSocials", () => vscode.env.openExternal(vscode.Uri.parse(`${BASE}/social.html`)));
   cmd("reins.newSession", async () => {
     const pick = await vscode.window.showQuickPick(AGENTS.map((a) => ({ label: a.name, description: a.sub, cli: a.cli })), { placeHolder: "Start an AI session" });
     if (pick) startSession(pick.cli);

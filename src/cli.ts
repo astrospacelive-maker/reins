@@ -10,6 +10,9 @@ Usage
   reins serve [--port 7777] [--dir <folder>] [--no-open] [--lite]
                                                            Start Reins Studio (VS Code engine) + MCP;
                                                            --lite skips the engine (light studio only)
+  reins hub [--port 7900] [--host 0.0.0.0] [--rotate-code] [--open]
+                                                           Share Reins Socials with your team (rooms,
+                                                           chat, decks); members join with the code
   reins stdio                                              MCP over stdio (for AI clients)
   reins 2fa                                                Set up or reset authenticator 2FA
   reins token [--rotate]                                   Show (or rotate) the MCP API token
@@ -78,6 +81,18 @@ async function main(): Promise<void> {
         }
       }
       if (!process.argv.includes("--no-open")) openBrowser(url);
+      break;
+    }
+    case "hub": {
+      const { startHub, joinCode } = await import("./hub.js");
+      if (process.argv.includes("--rotate-code")) joinCode(true);
+      const host = flag("host", "127.0.0.1")!;
+      const h = await startHub({ port: Number(flag("port", "7900")), host, open: process.argv.includes("--open") });
+      console.log(`Reins Socials hub: ${h.url}`);
+      for (const a of h.addresses) console.log(`  on your network: ${a}`);
+      if (!h.addresses.length) console.log("  only this computer can join. To let your team in: reins hub --host 0.0.0.0 (or put it behind HTTPS)");
+      console.log(process.argv.includes("--open") ? "Anyone who can reach it may join (--open)." : `Join code: ${h.code}   (new code: reins hub --rotate-code)`);
+      console.log("In Reins: Socials > Join > Team hub, then paste the address and the code.");
       break;
     }
     case "stdio": {
