@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { createRequire } from "node:module";
 import type { WebSocket } from "ws";
 
@@ -30,6 +31,35 @@ export const AI_CLIS: Record<string, string> = {
   gemini: "gemini",
   aider: "aider",
 };
+
+/** Official install commands, typed into a terminal only when the user presses Install. */
+export const CLI_INSTALL: Record<string, string> = {
+  claude: "npm install -g @anthropic-ai/claude-code",
+  codex: "npm install -g @openai/codex",
+  gemini: "npm install -g @google/gemini-cli",
+  aider: "python -m pip install aider-install; aider-install",
+};
+
+/** True when a command can be found on PATH (with PATHEXT on Windows). */
+export function onPath(cmd: string): boolean {
+  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.PS1").split(";").concat([".ps1"]) : [""];
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const e of exts) {
+      try {
+        if (statSync(join(dir, cmd + e.toLowerCase())).isFile()) return true;
+      } catch {
+        /* not here */
+      }
+    }
+  }
+  return false;
+}
+
+export function cliStatus(): Record<string, { installed: boolean; install: string }> {
+  // REINS_CLAUDE_BIN (tests, custom builds) counts as an installed Claude Code.
+  return Object.fromEntries(Object.keys(AI_CLIS).map((c) => [c, { installed: onPath(AI_CLIS[c]) || (c === "claude" && !!process.env.REINS_CLAUDE_BIN), install: CLI_INSTALL[c] }]));
+}
 
 /**
  * Bridges one browser WebSocket to one pseudo-terminal.

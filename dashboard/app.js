@@ -110,7 +110,7 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("#themeBtn").innerHTML = icon(dark ? "sun" : "moon");
   if (window.monaco) monaco.editor.setTheme(dark ? "reins-dark" : "reins-light");
-  [...S.terms, ...D.sessions].forEach((t) => (t.xterm.options.theme = termTheme()));
+  [...S.terms, ...D.sessions].forEach((t) => t.xterm && (t.xterm.options.theme = termTheme()));
   if (typeof notifyTheme === "function") notifyTheme();
 }
 $("#helpBtn").addEventListener("click", () => startTour(0));
@@ -780,11 +780,43 @@ function termTheme() {
 }
 
 const AGENTS = [
-  { cli: "claude", name: "Claude Code", sub: "Anthropic" },
-  { cli: "codex", name: "Codex CLI", sub: "OpenAI" },
-  { cli: "gemini", name: "Gemini CLI", sub: "Google" },
-  { cli: "aider", name: "Aider", sub: "Any model" },
+  { cli: "claude", name: "Claude Code", sub: "Anthropic", account: "your Claude account (Pro or Max) or an Anthropic API key" },
+  { cli: "codex", name: "Codex CLI", sub: "OpenAI", account: "your ChatGPT account or an OpenAI API key" },
+  { cli: "gemini", name: "Gemini CLI", sub: "Google", account: "your Google account (free tier available)" },
+  { cli: "aider", name: "Aider", sub: "Any model", account: "an API key of the model you choose" },
 ];
+const cliReady = (cli) => S.state?.cliStatus?.[cli]?.installed !== false;
+
+/** Explains what is missing and installs it on request, instead of a terminal that says "not recognized". */
+function installSheet(cli) {
+  const a = AGENTS.find((x) => x.cli === cli);
+  const cmd = S.state?.cliStatus?.[cli]?.install || "";
+  closeSheet();
+  const go = h("button", { class: "btn primary" }, iconEl("download"), "Install");
+  go.addEventListener("click", () => {
+    closeSheet();
+    const t = newSession("", true);
+    if (!t) return;
+    t.title = `Installing ${a.name}`;
+    renderDockTabs();
+    writeToSession(t, cmd, true);
+    toast(`Installing ${a.name}. When it finishes, pick ${a.name} again.`);
+    const poll = setInterval(async () => {
+      await refreshState();
+      if (cliReady(cli)) (clearInterval(poll), toast(`${a.name} is installed. Starting it: sign in when your browser opens.`), newSession(cli));
+    }, 4000);
+    setTimeout(() => clearInterval(poll), 10 * 60_000);
+  });
+  const sheet = h("div", { class: "sheet", role: "dialog", "aria-label": `Install ${a.name}` },
+    h("div", { class: "head" }, h("div", {}, h("h2", {}, `${a.name} is not installed yet`), h("div", { class: "small muted" }, "Reins runs the official app of each AI. It is free to install.")), h("button", { class: "icon-btn", "aria-label": "Close", html: icon("x"), onclick: closeSheet })),
+    h("div", { class: "group" },
+      h("div", { class: "row" }, h("b", {}, "1"), h("div", { class: "grow" }, h("div", { class: "title" }, "Install"), h("div", { class: "sub" }, "Press Install. Reins runs this in a terminal:"), h("code", {}, cmd))),
+      h("div", { class: "row" }, h("b", {}, "2"), h("div", { class: "grow" }, h("div", { class: "title" }, "Sign in once"), h("div", { class: "sub" }, `${a.name} opens your browser the first time. Sign in with ${a.account}.`))),
+      h("div", { class: "row" }, h("b", {}, "3"), h("div", { class: "grow" }, h("div", { class: "title" }, "Work"), h("div", { class: "sub" }, "Write in the box below. Reins refines your words, sends them to the AI and keeps it on task.")))),
+    h("div", { class: "btns", style: "justify-content:flex-end" }, h("button", { class: "btn", onclick: closeSheet }, "Not now"), go),
+  );
+  document.body.append(h("div", { class: "overlay", onclick: closeSheet }), sheet);
+}
 const agentName = (cli) => AGENTS.find((a) => a.cli === cli)?.name || "Shell";
 
 let termSeq = 0;
@@ -830,6 +862,270 @@ function createTerm(container, cli = "") {
     xterm.dispose();
     el.remove();
   };
+  return t;
+}
+
+// ---------------------------------------------------------------- chat (Claude Code, drawn as a conversation)
+/** Small, safe Markdown: everything is escaped first, then a few patterns become tags. */
+function mdLite(src) {
+  const blocks = String(src ?? "").split(/```/);
+  return blocks
+    .map((part, i) => {
+      if (i % 2) {
+        const nl = part.indexOf("\n");
+        return `<pre class="md-code"><code>${esc(nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "")}</code></pre>`;
+      }
+      const inline = (s) =>
+        esc(s)
+          .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+          .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?]|$)/g, "$1<i>$2</i>");
+      const out = [];
+      let list = null;
+      for (const line of part.split("\n")) {
+        const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
+        if (li) {
+          if (!list) out.push((list = { items: [] }));
+          list.items.push(`<li>${inline(li[1])}</li>`);
+          continue;
+        }
+        list = null;
+        const hd = line.match(/^(#{1,4})\s+(.*)$/);
+        if (hd) out.push(`<div class="md-h">${inline(hd[2])}</div>`);
+        else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+      }
+      return out.map((x) => (typeof x === "string" ? x : `<ul>${x.items.join("")}</ul>`)).join("");
+    })
+    .join("");
+}
+
+const toolText = (c) => (Array.isArray(c) ? c.map((x) => (x.type === "text" ? x.text : `[${x.type}]`)).join("\n") : String(c ?? ""));
+const shortPath = (p) => String(p || "").replace(/\\/g, "/").split("/").slice(-2).join("/");
+/** One line per tool call, the way a person would say it. */
+function toolSummary(name, inp = {}) {
+  switch (name) {
+    case "Read": return ["Read", shortPath(inp.file_path)];
+    case "Write": return ["Write", shortPath(inp.file_path)];
+    case "Edit": case "MultiEdit": return ["Edit", shortPath(inp.file_path)];
+    case "Bash": return ["Bash", inp.description || inp.command];
+    case "Grep": return ["Search", inp.pattern];
+    case "Glob": return ["Find files", inp.pattern];
+    case "WebFetch": return ["Fetch", inp.url];
+    case "WebSearch": return ["Web search", inp.query];
+    case "TodoWrite": return ["Update to-dos", `${(inp.todos || []).length} items`];
+    case "Task": return ["Agent", inp.description];
+    default: return [name.replace(/^mcp__([^_]+)__/, "$1 · "), ""];
+  }
+}
+
+const CHAT_MODES = [
+  ["ask", "Ask before edits"],
+  ["auto", "Edit automatically"],
+  ["plan", "Plan mode"],
+];
+
+function createChat(container) {
+  const id = ++termSeq;
+  const log = h("div", { class: "chat-log", role: "log", "aria-live": "polite" });
+  const modeBtn = h("button", { class: "chat-mode", type: "button", title: "How much Claude may do on its own" });
+  const el = h("div", { class: "chat" }, h("div", { class: "chat-top" }, modeBtn, h("span", { class: "chat-model muted" }, "Claude Code")), log);
+  container.append(el);
+  let mode = localStorage.getItem("reins.chatMode") || "ask";
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const sock = new WebSocket(`${proto}://${location.host}/ws/chat?mode=${mode}`);
+  const t = { id, cli: "claude", chat: true, title: "Claude", el, sock, alive: true, started: Date.now(), transcript: [], tools: new Map(), busy: false };
+  const queue = [];
+
+  const stick = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const add = (node) => {
+    const follow = stick();
+    const w = log.querySelector(".chat-working");
+    w ? w.before(node) : log.append(node);
+    if (follow) log.scrollTop = log.scrollHeight;
+    return node;
+  };
+  const time = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const renderMode = () => {
+    modeBtn.replaceChildren(iconEl(mode === "plan" ? "book" : mode === "auto" ? "spark" : "shield"), CHAT_MODES.find((m) => m[0] === mode)[1], iconEl("chevdown"));
+  };
+  renderMode();
+  modeBtn.addEventListener("click", () =>
+    openMenu(modeBtn, [{ title: "Claude may", items: CHAT_MODES.map(([k, label]) => ({ label, icon: k === "plan" ? "book" : k === "auto" ? "spark" : "shield", k: k === mode ? "Current" : "", run: () => setMode(k) })) }]),
+  );
+  function setMode(k) {
+    mode = k;
+    localStorage.setItem("reins.chatMode", k);
+    renderMode();
+    if (sock.readyState === 1) sock.send(JSON.stringify({ t: "mode", mode: k }));
+  }
+
+  // working indicator with elapsed time, like "Thinking… 12s"
+  let workEl = null, workTimer = null, workStart = 0;
+  const WORDS = ["Thinking", "Reading", "Working", "Checking"];
+  function setBusy(on) {
+    t.busy = on;
+    clearInterval(workTimer);
+    workEl?.remove();
+    workEl = null;
+    renderDockTabs();
+    if (!on) return;
+    workStart = Date.now();
+    workEl = h("div", { class: "chat-working" }, h("span", { class: "pulse" }), h("span", { class: "w" }, "Thinking"), h("span", { class: "muted" }, ""), h("button", { class: "linkish", type: "button", onclick: () => t.interrupt() }, "Stop"));
+    log.append(workEl);
+    log.scrollTop = log.scrollHeight;
+    workTimer = setInterval(() => {
+      const s = Math.floor((Date.now() - workStart) / 1000);
+      workEl.querySelector(".w").textContent = WORDS[Math.floor(s / 6) % WORDS.length];
+      workEl.children[2].textContent = `${s}s`;
+    }, 1000);
+  }
+
+  function userCard(text) {
+    t.transcript.push(`You (${time()}):\n${text}\n`);
+    const body = h("div", { class: "body" });
+    body.textContent = text.length > 1200 ? text.slice(0, 1200) + "…" : text;
+    add(h("div", { class: "msg-user" }, body, h("div", { class: "meta" }, time())));
+  }
+  function aiText(text) {
+    if (!text.trim()) return;
+    t.transcript.push(`Claude:\n${text}\n`);
+    add(h("div", { class: "tl ai" }, h("div", { class: "md", html: mdLite(text) })));
+  }
+  function thought(text) {
+    const d = h("details", { class: "tl thought" }, h("summary", {}, "Thought"), h("div", { class: "md muted" }));
+    d.lastChild.textContent = text;
+    add(d);
+  }
+  function toolRow(u) {
+    const [verb, what] = toolSummary(u.name, u.input);
+    const row = h("div", { class: "tl tool pending" }, h("div", { class: "line" }, h("b", {}, verb), h("span", { class: `what${["Bash", "Task", "TodoWrite"].includes(u.name) ? " plain" : ""}` }, String(what ?? "").slice(0, 300))));
+    if (u.name === "Bash") row.append(h("div", { class: "io" }, h("span", { class: "k" }, "IN"), h("pre", {}, String(u.input?.command ?? ""))));
+    if ((u.name === "Edit" || u.name === "MultiEdit") && u.input) {
+      const edits = u.input.edits || [{ old_string: u.input.old_string, new_string: u.input.new_string }];
+      const diff = h("pre", { class: "diff" });
+      for (const e of edits.slice(0, 6)) {
+        for (const l of String(e.old_string ?? "").split("\n").slice(0, 12)) diff.append(h("span", { class: "del" }, `- ${l}\n`));
+        for (const l of String(e.new_string ?? "").split("\n").slice(0, 12)) diff.append(h("span", { class: "add" }, `+ ${l}\n`));
+      }
+      row.append(diff);
+    }
+    if (u.name === "TodoWrite") row.append(h("ul", { class: "todos" }, ...(u.input?.todos || []).map((x) => h("li", { class: x.status }, x.content))));
+    t.tools.set(u.id, { row, name: u.name });
+    t.transcript.push(`[${verb}] ${what ?? ""}`);
+    add(row);
+  }
+  function toolResult(r) {
+    const tool = t.tools.get(r.tool_use_id);
+    if (!tool) return;
+    const out = toolText(r.content);
+    tool.row.classList.remove("pending");
+    tool.row.classList.add(r.is_error ? "bad" : "ok");
+    if (tool.name === "Bash" || r.is_error) {
+      const pre = h("pre", {});
+      const lines = out.split("\n");
+      pre.textContent = lines.slice(0, 14).join("\n") + (lines.length > 14 ? `\n… ${lines.length - 14} more lines` : "");
+      tool.row.append(h("div", { class: "io" }, h("span", { class: "k" }, "OUT"), pre));
+    } else if (tool.name === "Read") {
+      tool.row.querySelector(".what").append(h("span", { class: "muted" }, `  ${out.split("\n").length} lines`));
+    }
+  }
+  function footer(ev) {
+    const bits = [];
+    if (ev.duration_ms) bits.push(`${(ev.duration_ms / 1000).toFixed(1)}s`);
+    if (typeof ev.total_cost_usd === "number") bits.push(`$${ev.total_cost_usd.toFixed(4)}`);
+    const u = ev.usage || {};
+    if (u.input_tokens || u.output_tokens) bits.push(`${fmt((u.input_tokens || 0) + (u.cache_read_input_tokens || 0))} in · ${fmt(u.output_tokens || 0)} out`);
+    if (bits.length) add(h("div", { class: "chat-foot" }, bits.join("  ·  ")));
+  }
+  function approveCard(m) {
+    const [verb, what] = toolSummary(m.tool, m.input);
+    const answer = (decision) => {
+      sock.send(JSON.stringify({ t: "approval", id: m.id, decision }));
+      // The question folds into one quiet line once answered.
+      card.replaceWith(h("div", { class: `chat-answer${decision === "deny" ? " no" : ""}` }, iconEl(decision === "deny" ? "x" : "check"), decision === "deny" ? `You declined: ${ask}` : decision === "always" ? `You allowed ${verb} for this chat` : "You allowed it"));
+    };
+    const ASK = { Bash: "run this command", Edit: "edit", MultiEdit: "edit", Write: "create", NotebookEdit: "edit", WebFetch: "open", WebSearch: "search the web for", Task: "start an agent for" };
+    const ask = `${ASK[m.tool] || `use ${verb}`}${m.tool !== "Bash" && what ? ` ${shortPath(what)}` : ""}`;
+    const detail = m.tool === "Bash" ? m.input?.command : m.input?.file_path || m.input?.url || JSON.stringify(m.input).slice(0, 400);
+    const card = h("div", { class: "chat-approve", role: "group", "aria-label": "Permission request" },
+      h("div", { class: "q" }, iconEl("shield"), h("span", {}, `Allow Claude to ${ask}?`)),
+      detail ? h("pre", {}, String(detail)) : "",
+      h("div", { class: "btns" },
+        h("button", { class: "btn primary", type: "button", onclick: () => answer("allow") }, "Allow"),
+        h("button", { class: "btn", type: "button", onclick: () => answer("always") }, `Always allow ${verb}`),
+        h("button", { class: "btn ghost", type: "button", onclick: () => answer("deny") }, "Deny")),
+    );
+    add(card);
+    card.querySelector(".btn.primary").focus({ preventScroll: true });
+  }
+  function notice(kind, title, text, action) {
+    add(h("div", { class: `chat-note ${kind}` }, iconEl(kind === "bad" ? "lock" : "shield"), h("div", { class: "grow" }, h("b", {}, title), text ? h("div", { class: "small" }, text) : ""), action || ""));
+  }
+  function signIn() {
+    const term = newSession("claude", true, "terminal");
+    if (term) toast("Type /login in this terminal, sign in in your browser, then come back to the chat tab.");
+  }
+
+  sock.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "ready") return;
+    if (m.t === "mode") return;
+    if (m.t === "approve") return approveCard(m);
+    if (m.t === "supervisor") return notice("bad", "Reins stopped this", m.reason);
+    if (m.t === "auth") return setBusy(false), notice("warn", "Sign in to Claude first", "Claude Code needs your Claude account or an API key once on this computer.", h("button", { class: "btn primary", type: "button", onclick: signIn }, "Sign in"));
+    if (m.t === "exit") {
+      setBusy(false);
+      if (m.err === "notfound") return installSheet("claude");
+      if (m.code && m.err) notice("bad", "Claude stopped", String(m.err).slice(-400));
+      return;
+    }
+    if (m.t !== "ev") return;
+    const ev = m.ev;
+    if (ev.type === "system" && ev.subtype === "init") {
+      if (ev.model) el.querySelector(".chat-model").textContent = ev.model.replace(/^claude-/, "").replace(/-(\d)-(\d)/, " $1.$2");
+      return;
+    }
+    if (ev.type === "assistant") {
+      for (const c of ev.message?.content || []) {
+        if (c.type === "text") aiText(c.text);
+        else if (c.type === "thinking" && c.thinking) thought(c.thinking);
+        else if (c.type === "tool_use") toolRow(c);
+      }
+    } else if (ev.type === "user") {
+      for (const c of ev.message?.content || []) if (c.type === "tool_result") toolResult(c);
+    } else if (ev.type === "result") {
+      setBusy(false);
+      if (ev.is_error && !/log ?in|api key/i.test(ev.result || "")) notice("bad", "Claude could not finish", String(ev.result || ev.subtype || "").slice(0, 400));
+      if (!ev.is_error || ev.total_cost_usd) footer(ev);
+    }
+  };
+  sock.onopen = () => queue.splice(0).forEach((x) => sock.send(x));
+  sock.onclose = () => {
+    t.alive = false;
+    t.ended = Date.now();
+    setBusy(false);
+    notice("warn", "Chat closed", "Start a new chat with the + button.");
+    renderDockTabs();
+  };
+  t.sendText = (text) => {
+    if (!text.trim()) return;
+    userCard(text);
+    const msg = JSON.stringify({ t: "send", text });
+    sock.readyState === 1 ? sock.send(msg) : queue.push(msg);
+    setBusy(true);
+  };
+  t.interrupt = () => {
+    if (sock.readyState === 1) sock.send(JSON.stringify({ t: "interrupt" }));
+    setBusy(false);
+    notice("warn", "Stopped", "Claude was interrupted. Write again to continue.");
+  };
+  t.resize = () => {};
+  t.dispose = () => {
+    clearInterval(workTimer);
+    sock.close();
+    el.remove();
+  };
+  add(h("div", { class: "chat-hello" }, h("b", {}, "Chat with Claude"), h("div", { class: "small muted" }, "Write below. Claude reads and changes files in this workspace; Reins checks every action and asks you before anything is changed.")));
   return t;
 }
 
@@ -905,19 +1201,36 @@ function setDock(open) {
 $("#aiToggle").addEventListener("click", () => setDock($("#app").classList.contains("no-ai")));
 $("#dockClose").addEventListener("click", () => setDock(false));
 $("#dockNew").addEventListener("click", () =>
-  openPalette([...AGENTS.map((a) => ({ label: `New ${a.name} session`, hint: a.sub, run: () => newSession(a.cli) })), { label: "New shell session", run: () => newSession("") }], "Start a session"),
+  openPalette([
+    { label: "New Claude chat", hint: "Conversation view", run: () => newSession("claude", false, "chat") },
+    { label: "New Claude terminal", hint: "Claude Code's own terminal app", run: () => newSession("claude", false, "terminal") },
+    ...AGENTS.filter((a) => a.cli !== "claude").map((a) => ({ label: `New ${a.name} session`, hint: a.sub, run: () => newSession(a.cli) })),
+    { label: "New shell session", run: () => newSession("") },
+  ], "Start a session"),
 );
 
 $("#agentGrid").append(
-  ...AGENTS.map((a) => h("button", { class: "agent", type: "button", onclick: () => newSession(a.cli) }, h("span", { class: "mark" }, a.name[0]), h("span", {}, h("b", {}, a.name), h("span", { class: "s" }, a.sub)))),
+  ...AGENTS.map((a) => h("button", { class: "agent", type: "button", "data-cli": a.cli, onclick: () => newSession(a.cli) }, h("span", { class: "mark" }, a.name[0]), h("span", {}, h("b", {}, a.name), h("span", { class: "s" }, a.sub)))),
 );
+function renderAgentStatus() {
+  document.querySelectorAll(".agent[data-cli]").forEach((b) => {
+    const st = S.state?.cliStatus?.[b.dataset.cli];
+    if (!st) return;
+    b.querySelector(".s").textContent = st.installed ? `${AGENTS.find((a) => a.cli === b.dataset.cli).sub} · ready` : "Not installed · tap to set up";
+    b.classList.toggle("missing", !st.installed);
+  });
+}
 $("#dockHints").innerHTML = [["@", "attach a file"], ["/", "commands"], [`${MOD} L`, "focus here"], [`${MOD} Enter`, "refine"]]
   .map(([k, v]) => `<span><kbd>${esc(k)}</kbd> ${esc(v)}</span>`).join("");
 
-function newSession(cli) {
-  if (!terminalsReady()) return;
+/** Claude opens as a chat by default; "terminal" gives its full-screen terminal app instead. */
+function newSession(cli, force = false, view = cli === "claude" ? localStorage.getItem("reins.claudeView") || "chat" : "terminal") {
+  if (cli && !force && !cliReady(cli)) return installSheet(cli);
+  const chat = cli === "claude" && view === "chat";
+  if (!chat && !terminalsReady()) return;
   setDock(true);
-  const t = createTerm($("#dockTerms"), cli);
+  const t = chat ? createChat($("#dockTerms")) : createTerm($("#dockTerms"), cli);
+  if (cli === "claude" && !chat) t.title = "Claude terminal";
   D.sessions.push(t);
   focusSession(t.id);
   return t;
@@ -952,7 +1265,7 @@ function renderDockTabs() {
   for (const t of D.sessions) {
     const x = h("button", { class: "icon-btn sm", title: "End session", "aria-label": "End session", html: icon("x") });
     x.addEventListener("click", (e) => (e.stopPropagation(), closeSession(t.id)));
-    bar.append(h("div", { class: `dock-tab${t.id === D.active ? " on" : ""}`, onclick: () => focusSession(t.id), title: t.title }, h("span", { class: `dot${t.alive ? "" : " off"}` }), t.title, x));
+    bar.append(h("div", { class: `dock-tab${t.id === D.active ? " on" : ""}`, onclick: () => focusSession(t.id), title: t.title }, h("span", { class: `dot${t.alive ? "" : " off"}${t.busy ? " busy" : ""}` }), t.title, x));
   }
 }
 
@@ -1180,6 +1493,7 @@ function liveSession() {
 }
 function sendRaw(d) {
   const t = liveSession();
+  if (t?.chat) return d === "\x03" ? t.interrupt() : t.sendText(d);
   if (t && t.sock.readyState === 1) t.sock.send(JSON.stringify({ t: "in", d }));
 }
 function sendCli(cmd) {
@@ -1191,9 +1505,9 @@ function sendCli(cmd) {
 function exportSession() {
   const t = activeSession();
   if (!t) return toast("No session to export", true);
-  const buf = t.xterm.buffer.active;
   const lines = [];
-  for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  if (t.chat) lines.push(...t.transcript);
+  else for (let i = 0, buf = t.xterm.buffer.active; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
   const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
   const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: `reins-${t.cli || "shell"}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.txt` });
   document.body.append(a);
@@ -1325,6 +1639,7 @@ async function sendComposer() {
 }
 
 function writeToSession(t, text, plain = false) {
+  if (t.chat) return t.sendText(text);
   const send = () => {
     // Bracketed paste keeps multi-line text together in AI CLIs; Enter then submits it.
     t.sock.send(JSON.stringify({ t: "in", d: plain ? text : `\x1b[200~${text}\x1b[201~` }));
@@ -1873,6 +2188,7 @@ async function refreshState() {
   if (!locked && badge) badge.remove();
   renderDockStatus();
   renderRing();
+  renderAgentStatus();
   if (["savings", "supervisor"].includes(S.view) && !$("#app").classList.contains("no-side") && !document.activeElement?.closest?.(".sidebar")) {
     $("#sideBody").replaceChildren();
     $("#sideActions").replaceChildren();

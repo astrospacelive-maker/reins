@@ -410,3 +410,56 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   assert.match(eng.enginePlatform(), /^(win32|darwin|linux)-(x64|arm64)$/);
   fake.close();
 });
+
+test("chat: Claude Code events stream to the chat; tools pass the supervisor, then the user", async () => {
+  const { WebSocket } = await import("ws");
+  process.env.REINS_CLAUDE_BIN = join(ROOT, "test", "fixtures", "fake-claude.mjs");
+  for (const t of sup.listTasks(200)) if (t.status === "active" || t.status === "locked") sup.adminSetStatus(t.id, "done");
+  const port = await freePort();
+  const root = mkdtempSync(join(tmpdir(), "reins-chat-"));
+  await startHttp({ port, dir: root });
+  const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
+  const origin = `http://127.0.0.1:${port}`;
+
+  // No session, no chat.
+  const denied = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`, { headers: { Origin: origin } });
+  await new Promise((r) => denied.on("error", r).on("unexpected-response", r));
+
+  const c = new WebSocket(`ws://127.0.0.1:${port}/ws/chat?mode=ask`, { headers: { Origin: origin, Cookie: cookie } });
+  const msgs = [];
+  const waiters = [];
+  c.on("message", (d) => {
+    const m = JSON.parse(String(d));
+    msgs.push(m);
+    for (const w of [...waiters]) if (w.ok(m)) (waiters.splice(waiters.indexOf(w), 1), w.res(m));
+  });
+  const until = (ok) => { const hit = msgs.find(ok); return hit ? Promise.resolve(hit) : new Promise((res) => waiters.push({ ok, res })); };
+  await until((m) => m.t === "ready");
+
+  c.send(JSON.stringify({ t: "send", text: "run the tests" }));
+  const ask = await until((m) => m.t === "approve");
+  assert.equal(ask.tool, "Bash", "Read is read-only: no prompt; Bash needs the user");
+  assert.equal(ask.input.command, "npm test");
+  c.send(JSON.stringify({ t: "approval", id: ask.id, decision: "allow" }));
+  const done = await until((m) => m.t === "ev" && m.ev.type === "result");
+  assert.equal(done.ev.total_cost_usd, 0.0123);
+  assert.ok(msgs.some((m) => m.t === "ev" && m.ev.type === "system" && m.ev.permissionMode === "default"));
+  assert.ok(msgs.some((m) => m.t === "ev" && JSON.stringify(m.ev).includes("All 12 tests pass")));
+
+  // An active task that forbids "rm -rf": the supervisor refuses before the user is even asked.
+  const task = sup.startTask({ goal: "Run the project tests", plan: "read README.md and run npm test", scope: ["README.md", "src/"], forbidden: ["rm -rf"], source: "test" });
+  const before = msgs.length;
+  c.send(JSON.stringify({ t: "send", text: "delete everything" }));
+  const blocked = await until((m) => m.t === "supervisor");
+  assert.equal(blocked.tool, "Bash");
+  await until((m, i) => m.t === "ev" && m.ev.type === "result" && msgs.indexOf(m) > before);
+  assert.ok(!msgs.slice(before).some((m) => m.t === "approve"), "no prompt for a refused tool");
+  assert.ok(msgs.slice(before).some((m) => m.t === "ev" && JSON.stringify(m.ev).includes("Stopped: Reins")));
+  sup.adminSetStatus(task.id, "done");
+
+  // A sign-in problem becomes a clear "sign in" event.
+  c.send(JSON.stringify({ t: "send", text: "login please" }));
+  await until((m) => m.t === "auth");
+  c.close();
+  delete process.env.REINS_CLAUDE_BIN;
+});

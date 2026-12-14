@@ -47,25 +47,24 @@ function deny(reason: string): void {
   );
 }
 
-/** PreToolUse: refuse tools while a task is locked; check edits and commands against the active task. */
-export async function hookPreTool(): Promise<void> {
-  const input = await stdinJson();
-  const tool = String(input.tool_name ?? "");
-  if (tool.startsWith("mcp__reins__")) return; // the agent must be able to acknowledge
+/** Supervisor verdict for one tool call: a reason to deny, or null to let it through. */
+export function preToolVerdict(tool: string, ti: Record<string, unknown>, cwd: string): string | null {
+  if (tool.startsWith("mcp__reins")) return null; // the agent must be able to acknowledge
   const lock = activeLock();
-  if (lock) {
-    deny(`Reins: task ${lock.id} is locked (${lock.lock_reason}). Call the reins acknowledge_correction tool with the user's goal restated and a corrected plan.`);
-    return;
-  }
+  if (lock) return `Reins: task ${lock.id} is locked (${lock.lock_reason}). Call the reins acknowledge_correction tool with the user's goal restated and a corrected plan.`;
   const task = latestActiveTask();
-  if (!task) return;
-  const ti = (input.tool_input ?? {}) as Record<string, unknown>;
+  if (!task) return null;
   const file = String(ti.file_path ?? ti.notebook_path ?? "");
-  const cwd = String(input.cwd ?? "");
   const relFile = file && cwd && file.startsWith(cwd) ? file.slice(cwd.length).replace(/^[\\/]+/, "") : file;
   const action = tool === "Bash" ? `Bash: ${String(ti.command ?? "").slice(0, 400)}` : `${tool} ${relFile}`;
   const v = checkpoint(task.id, action, relFile ? [relFile] : [], "hook");
-  if (v.verdict === "strike" || v.verdict === "locked" || v.verdict === "redirect") {
-    deny(`Reins ${v.verdict}: ${v.reason} ${v.instruction}`);
-  }
+  if (v.verdict === "strike" || v.verdict === "locked" || v.verdict === "redirect") return `Reins ${v.verdict}: ${v.reason} ${v.instruction}`;
+  return null;
+}
+
+/** PreToolUse: refuse tools while a task is locked; check edits and commands against the active task. */
+export async function hookPreTool(): Promise<void> {
+  const input = await stdinJson();
+  const reason = preToolVerdict(String(input.tool_name ?? ""), (input.tool_input ?? {}) as Record<string, unknown>, String(input.cwd ?? ""));
+  if (reason) deny(reason);
 }

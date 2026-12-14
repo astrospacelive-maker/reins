@@ -8,6 +8,7 @@ import { WebSocketServer } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
+import { attachChat } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
   securityHeaders, sessionCookie, sessionOf, twoFactorEnabled, verifyLogin,
@@ -18,7 +19,7 @@ import { logEvent, recentEvents } from "./db.js";
 import { adminSetStatus, listTasks, startTask } from "./supervisor.js";
 import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
-import { attachTerminal, AI_CLIS, terminalsAvailable } from "./terminal.js";
+import { attachTerminal, AI_CLIS, cliStatus, terminalsAvailable } from "./terminal.js";
 import { connectConfigs } from "./connect.js";
 import { BASE_PATH } from "./engine.js";
 import {
@@ -134,7 +135,8 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       transport.onclose = () => {
         if (transport!.sessionId) mcpTransports.delete(transport!.sessionId);
       };
-      await createMcpServer().connect(transport);
+      const chatId = new URL(req.url ?? "/", "http://x").searchParams.get("chat") ?? undefined;
+      await createMcpServer("mcp", chatId && /^[\w-]{36}$/.test(chatId) ? chatId : undefined).connect(transport);
     }
     await transport.handleRequest(req, res, body);
   };
@@ -154,12 +156,14 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
     if (p === "/api/status") return send(res, 200, { twoFactor: twoFactorEnabled(), signedIn: !!sessionOf(req), version: VERSION });
 
     const sid = sessionOf(req);
-    if (!sid) return send(res, 401, { error: "Sign in required" });
-    // State-changing requests must come from our own page (not a sandboxed frame, whose origin is "null").
-    if (m !== "GET" && (!req.headers.origin || req.headers.origin === "null")) return send(res, 403, { error: "Origin required" });
+    // The Studio extension (same computer) uses the API token; the browser uses the 2FA session.
+    const bearer = !sid && hasBearer(req);
+    if (!sid && !bearer) return send(res, 401, { error: "Sign in required" });
+    // State-changing browser requests must come from our own page (not a sandboxed frame, whose origin is "null").
+    if (!bearer && m !== "GET" && (!req.headers.origin || req.headers.origin === "null")) return send(res, 403, { error: "Origin required" });
 
     if (p === "/api/logout" && m === "POST") {
-      endSession(sid);
+      if (sid) endSession(sid);
       res.setHeader("Set-Cookie", sessionCookie("", true));
       return send(res, 200, { ok: true });
     }
@@ -171,6 +175,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         events: recentEvents(60),
         terminals: terminalsAvailable(),
         clis: Object.keys(AI_CLIS),
+        cliStatus: cliStatus(),
         platform: process.platform,
       });
     }
@@ -326,6 +331,11 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       up.on("error", close);
       socket.on("error", close);
       return;
+    }
+    if (url.pathname === "/ws/chat" && okOrigin && sessionOf(req)) {
+      return wss.handleUpgrade(req, socket, head, (client) =>
+        attachChat(client, ws.root, { mode: url.searchParams.get("mode") ?? undefined, resume: url.searchParams.get("resume") ?? undefined, port: (server.address() as { port: number }).port }),
+      );
     }
     if (url.pathname !== "/ws/term" || !okOrigin || !sessionOf(req)) {
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");

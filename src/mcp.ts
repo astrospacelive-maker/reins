@@ -6,6 +6,7 @@ import { logEvent } from "./db.js";
 import { acknowledge, activeLock, checkpoint, finishTask, startTask } from "./supervisor.js";
 import { issueChallenge, submitChallenge } from "./verify.js";
 import { savings } from "./stats.js";
+import { requestApproval } from "./chat.js";
 
 export const VERSION = "0.1.0";
 
@@ -26,8 +27,20 @@ const json = (data: unknown, isError = false): ToolResult => ({
 const ALWAYS_ALLOWED = new Set(["acknowledge_correction", "savings_report", "get_skill"]);
 
 /** One server instance per client connection, so verification is per connection. */
-export function createMcpServer(source: "mcp" = "mcp"): McpServer {
+export function createMcpServer(source: "mcp" = "mcp", chatId?: string): McpServer {
   const server = new McpServer({ name: "reins", version: VERSION }, { instructions: INSTRUCTIONS });
+  if (chatId) {
+    // Claude Code's --permission-prompt-tool for a Reins chat: supervisor first, then the user.
+    server.registerTool(
+      "approve",
+      {
+        title: "Ask Reins and the user before a tool runs",
+        description: "Permission prompt used by the Reins chat. Not for direct use.",
+        inputSchema: { tool_name: z.string(), input: z.record(z.string(), z.unknown()), tool_use_id: z.string().optional() },
+      },
+      async ({ tool_name, input }) => json(JSON.stringify(await requestApproval(chatId, tool_name, input))),
+    );
+  }
   let verified = process.env.REINS_REQUIRE_VERIFY === "0";
   let clientName = "unknown";
 
