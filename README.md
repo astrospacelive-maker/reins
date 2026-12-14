@@ -61,7 +61,11 @@ A full workspace in the browser, served from your own computer:
 
 With `reins serve` (no `--lite`), Reins also downloads the open-source VS Code engine (VSCodium), checks its checksum
 and opens it at `/code/` with the **Reins extension built in**: assistant panel, supervisor, skills, savings in the
-status bar, a guided tour and the Reins Glass themes. Extensions install from Open VSX.
+status bar, a guided tour and the Reins Glass themes. Extensions install from Open VSX. Its title bar has the
+**Reins bar**: internet speed, the **Socials** button (with new messages counted) and your **profile** menu. Socials,
+your profile and Reins settings open in a glass sheet over the editor, so you never leave VS Code.
+
+![Reins bar in the VS Code studio](docs/screenshots/studio-bar.png)
 
 | AI chat (dark) | AI chat (light) |
 | --- | --- |
@@ -325,6 +329,7 @@ Credits for the projects whose ideas Reins learned from, and the software it use
 - **Tejash hisoboti**: qancha token va pul tejaganingiz, o'lchangan va taxminiy qismlari alohida ko'rsatiladi.
 - **Reins Studio**: VS Code'ga o'xshash muharrir, menyular va tugmalar, haqiqiy terminallar (kerak bo'lganda tepadan ochiladi), ko'zni charchatmaydigan oq va qora mavzu.
 - **AI chat**: Claude Code paneliga o'xshash. Javoblar, jadvallar va kod tushunarli ko'rinadi; AI har bir amaldan oldin ruxsat so'raydi; model va versiyani tanlaysiz; skrinshot tashlaysiz; eski suhbatlar tarixda saqlanadi.
+- **To'liq VS Code rejimi** (`reins serve`): tepadagi panelda internet tezligi, **Socials** tugmasi (yangi xabarlar soni bilan) va **profil** menyusi. Socials, profil va Reins sozlamalari muharrir ustida shisha oynada ochiladi, VS Code'dan chiqmaysiz.
 - **Yangi fayl**: VS Code'dagidek qaysi papkaga va qanday turdagi fayl (40 tur) ekanini so'raydi.
 - **Xavfsizlik skaneri**: skill, kengaytma va veb-sahifalarda AI'ni boshqarib olishga urinish, yashirin matn, ma'lumot o'g'irlash yoki xavfli kod bo'lsa, ularni to'xtatadi.
 - **Kod xaritasi**: AI butun faylni o'qish o'rniga qayerda nima borligini ko'radi va faqat kerakli qatorlarni o'qiydi, shuning uchun tokenlar ancha kam ketadi.

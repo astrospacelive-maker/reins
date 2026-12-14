@@ -362,6 +362,12 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       if (url.pathname === "/mcp") return await handleMcp(req, res);
       if (url.pathname === BASE_PATH || url.pathname.startsWith(`${BASE_PATH}/`)) return proxyEngine(req, res);
       if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+      // The VS Code studio shows Socials, profile and settings in a sheet: only Reins itself
+      // (same origin) may frame these pages; every other site still may not.
+      if (url.searchParams.has("embed") && ["/lite", "/social.html"].includes(url.pathname)) {
+        res.setHeader("Content-Security-Policy", String(res.getHeader("Content-Security-Policy")).replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
+        res.setHeader("X-Frame-Options", "SAMEORIGIN");
+      }
       if (req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
       // Extension files run in an opaque-origin sandbox: no cookies, no network, no API.
       const xm = url.pathname.match(/^\/ext\/([a-z0-9-]{2,40})\/(.+)$/);

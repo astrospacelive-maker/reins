@@ -274,7 +274,9 @@ function openSettings(section) {
 function renderSettings(page, section) {
   const content = h("div", { class: "set-content" });
   const search = h("input", { class: "input set-search", type: "search", placeholder: "Search settings", "aria-label": "Search settings" });
-  const nav = h("nav", { class: "set-nav" }, ...SETTINGS.map((s) => h("button", { type: "button", "data-sec": s.id, onclick: () => go(s.id) }, iconEl(s.icon), s.title)));
+  // Inside the VS Code studio, editor, terminal and look are VS Code's own settings.
+  const secs = EMBED ? SETTINGS.filter((s) => !["appearance", "editor", "terminal"].includes(s.id)) : SETTINGS;
+  const nav = h("nav", { class: "set-nav" }, ...secs.map((s) => h("button", { type: "button", "data-sec": s.id, onclick: () => go(s.id) }, iconEl(s.icon), s.title)));
   let picked = 0; // a click on the list wins over the scroll position for a moment
   const go = (id) => {
     picked = Date.now();
@@ -294,7 +296,7 @@ function renderSettings(page, section) {
   page.append(h("div", { class: "set-page" },
     h("div", { class: "set-side" }, h("h1", {}, "Settings"), nav),
     h("div", { class: "set-main" }, search, empty, content)));
-  for (const s of SETTINGS) content.append(h("section", { class: "set-sec", "data-section": s.id }, h("h2", {}, iconEl(s.icon), s.title), ...SECTIONS[s.id]()));
+  for (const s of secs) content.append(h("section", { class: "set-sec", "data-section": s.id }, h("h2", {}, iconEl(s.icon), s.title), ...SECTIONS[s.id]()));
   content.addEventListener("scroll", () => {
     if (Date.now() - picked < 1200) return;
     const secs = [...content.querySelectorAll(".set-sec:not(.hidden)")];
@@ -344,7 +346,7 @@ const SECTIONS = {
         applyRole();
         toast("Role saved");
       }), "founder developer marketer investor"),
-      setRow("Welcome tour", "Play the intro again: hello, your name, role and look.", button("Replay intro", () => location.assign("/welcome.html")), "intro onboarding welcome tour"),
+      setRow("Welcome tour", "Play the intro again: hello, your name, role and look.", button("Replay intro", () => window.top.location.assign("/welcome.html")), "intro onboarding welcome tour"),
     ];
   },
   appearance() {
@@ -379,6 +381,7 @@ const SECTIONS = {
   },
   ai() {
     const claudes = CHAT_MODELS.map((m) => [m[0], m[1]]);
+    if (EMBED) return [h("div", { class: "set-embed" }, freeModelsSection())]; // the chat defaults belong to the light studio
     return [
       setRow("Default assistant view", "Claude as a chat (like the Claude Code panel) or in a terminal.", sel(pref("claudeView", "chat"), [["chat", "Chat"], ["terminal", "Terminal"]], (v) => setPref("claudeView", v)), "claude"),
       setRow("Default chat mode", "Ask before every change, allow edits, or plan only.", sel(pref("chatMode", "ask"), CHAT_MODES.map(([k, l]) => [k, l]), (v) => setPref("chatMode", v)), "permission"),
@@ -391,7 +394,7 @@ const SECTIONS = {
   network() {
     const out = h("div", { class: "speed-card" }, speedView(NET.last));
     return [
-      setRow("Show internet speed", "In the status bar: download, upload and delay, checked about once a minute while Reins is open.", toggle(pref("netspeed", "1") !== "0", (on) => (setPref("netspeed", on ? "1" : "0"), startNet())), "speed wifi"),
+      setRow("Show internet speed", `${EMBED ? "In the title bar" : "In the status bar"}: download, upload and delay, checked about once a minute while Reins is open.`, toggle(pref("netspeed", "1") !== "0", (on) => (setPref("netspeed", on ? "1" : "0"), startNet())), "speed wifi"),
       setRow("Speed test", "A fuller test (about 10 MB down, 3 MB up). Uses speed.cloudflare.com.", button("Run test", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
@@ -454,6 +457,7 @@ async function netCheck(full = false) {
   return NET.last;
 }
 function paintNet() {
+  document.querySelectorAll(".speed-card").forEach((c) => c.replaceChildren(speedView(NET.last)));
   let el = $("#stNet");
   if (!el) {
     el = h("button", { class: "item st-net", id: "stNet", type: "button", onclick: () => openSettings("network") });
@@ -496,6 +500,14 @@ addEventListener("offline", paintNet);
   applyRole();
   startNet();
   if (pref("aiOpen", "1") === "0") (setDock(false), renderLayoutToggles());
+  if (EMBED) {
+    const q = new URLSearchParams(location.search);
+    if (EMBED === "settings") openSettings(q.get("section") || undefined);
+    else openProfile(EMBED === "profile-edit" || !S.profile?.name);
+    // Esc closes the sheet the page is shown in.
+    addEventListener("keydown", (e) => e.key === "Escape" && !document.querySelector(".overlay, .dropdown") && parent.postMessage({ reins: "close" }, location.origin));
+    return;
+  }
   // Links from Reins Socials: /lite#profile opens the profile editor.
   if (location.hash === "#profile") {
     history.replaceState(null, "", location.pathname);

@@ -1,0 +1,158 @@
+/* Reins bar in the VS Code title bar, its profile menu and the glass sheet.
+   Colours come from the active VS Code theme, so light, dark and custom themes all fit. */
+
+#reins-bar.rb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px 0 4px;
+  position: relative;
+  z-index: 2500; /* above the title bar's drag region */
+  -webkit-app-region: no-drag;
+  font-family: var(--vscode-font-family, system-ui, -apple-system, "Segoe UI", sans-serif);
+  font-size: 12px;
+}
+#reins-bar .rb-ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+#reins-bar button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+#reins-bar button:focus-visible, .rb-menu .rb-item:focus-visible, .rb-icbtn:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #7c83f2);
+  outline-offset: 1px;
+}
+
+#reins-bar .rb-net {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+  opacity: 0.82;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+#reins-bar .rb-net:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16)); }
+#reins-bar .rb-net .rb-ms { opacity: 0.6; }
+#reins-bar .rb-net.good .rb-ic { color: #3fb27f; }
+#reins-bar .rb-net.ok .rb-ic { color: #d6a23d; }
+#reins-bar .rb-net.slow .rb-ic, #reins-bar .rb-net.bad .rb-ic { color: #e06c6c; }
+#reins-bar .rb-net.bad { opacity: 1; color: #e06c6c; }
+
+#reins-bar .rb-pill {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 11px; border-radius: 999px;
+  color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+  background: color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent);
+  font-weight: 600;
+  transition: background-color 0.15s, transform 0.1s;
+}
+#reins-bar .rb-pill:hover { background: color-mix(in srgb, var(--vscode-foreground, #888) 15%, transparent); }
+#reins-bar .rb-pill:active { transform: scale(0.97); }
+#reins-bar .rb-badge {
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  font-size: 10px; font-weight: 700; line-height: 1;
+  color: var(--vscode-badge-foreground, #fff);
+  background: var(--vscode-activityBarBadge-background, #7c83f2);
+}
+#reins-bar .rb-badge[hidden] { display: none; }
+
+#reins-bar .rb-avbtn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+#reins-bar .rb-avbtn:hover .rb-av { box-shadow: 0 0 0 2px color-mix(in srgb, var(--av) 45%, transparent); }
+
+.rb-av {
+  display: inline-grid; place-items: center; flex: none;
+  border-radius: 50%; overflow: hidden;
+  color: #fff; font-weight: 700; letter-spacing: 0.02em;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--av) 82%, #fff), var(--av));
+  transition: box-shadow 0.15s;
+}
+.rb-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* Profile menu */
+.rb-menu {
+  position: fixed; z-index: 2600;
+  width: 272px; padding: 6px;
+  border-radius: 14px;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  background: color-mix(in srgb, var(--vscode-menu-background, var(--vscode-editor-background)) 82%, transparent);
+  backdrop-filter: saturate(170%) blur(24px);
+  -webkit-backdrop-filter: saturate(170%) blur(24px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22), 0 2px 8px rgba(0, 0, 0, 0.12), inset 0 0 0 1px color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: 13px;
+  animation: rb-pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rb-menu .rb-ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0.8; }
+.rb-head { display: flex; align-items: center; gap: 12px; padding: 10px 10px 8px; }
+.rb-who { min-width: 0; }
+.rb-name { font-weight: 650; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-sub { opacity: 0.65; font-size: 12px; margin-top: 1px; }
+.rb-role {
+  display: inline-block; margin-top: 5px; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; text-transform: capitalize;
+  background: color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent);
+}
+.rb-headline { padding: 0 10px 8px; font-size: 12px; opacity: 0.75; line-height: 1.4; }
+.rb-sep { height: 1px; margin: 5px 6px; background: color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent); }
+.rb-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  height: 32px; padding: 0 10px; border: 0; border-radius: 8px;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; background: none;
+}
+.rb-item:hover, .rb-item:focus-visible { background: var(--vscode-menu-selectionBackground, color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)); color: var(--vscode-menu-selectionForeground, inherit); }
+.rb-item .rb-lb { flex: 1; }
+.rb-item .rb-hint { font-size: 11px; opacity: 0.55; font-variant-numeric: tabular-nums; }
+
+/* The sheet: Socials, profile and settings over the editor */
+.rb-scrim {
+  position: fixed; inset: 0; z-index: 2500;
+  display: grid; place-items: center;
+  padding: 28px;
+  background: rgba(10, 12, 20, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.rb-scrim.open { opacity: 1; }
+.rb-sheet {
+  display: flex; flex-direction: column;
+  width: min(1320px, 100%); height: min(900px, 100%);
+  border-radius: 18px; overflow: hidden;
+  background: color-mix(in srgb, var(--vscode-editor-background, #fff) 88%, transparent);
+  backdrop-filter: saturate(170%) blur(30px);
+  -webkit-backdrop-filter: saturate(170%) blur(30px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.3), inset 0 0 0 1px color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent);
+  transform: translateY(10px) scale(0.985);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rb-scrim.open .rb-sheet { transform: none; }
+.rb-sheet-bar {
+  display: flex; align-items: center; gap: 4px;
+  height: 42px; padding: 0 8px 0 16px; flex: none;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  border-bottom: 1px solid color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent);
+}
+.rb-sheet-title { font-weight: 650; font-size: 13px; }
+.rb-grow { flex: 1; }
+.rb-icbtn {
+  display: inline-grid; place-items: center; width: 30px; height: 30px;
+  border: 0; border-radius: 8px; cursor: pointer; color: inherit; background: none;
+}
+.rb-icbtn:hover { background: color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent); }
+.rb-icbtn .rb-ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rb-sheet iframe { flex: 1; width: 100%; border: 0; background: transparent; }
+
+@keyframes rb-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .rb-menu { animation: none; }
+  .rb-scrim, .rb-sheet { transition: none; }
+}
+@media (max-width: 760px) {
+  #reins-bar .rb-net span, #reins-bar .rb-pill span:not(.rb-badge) { display: none; }
+  .rb-scrim { padding: 0; }
+  .rb-sheet { border-radius: 0; }
+}

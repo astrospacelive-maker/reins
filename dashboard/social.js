@@ -156,6 +156,19 @@
     code: () => S.me && (S.me.role === "founder" || S.me.role === "developer"),
     startups: () => S.me?.role !== "marketer",
   };
+  // Inside the VS Code studio's sheet: links that leave Socials go to the studio around it.
+  const EMBED = document.documentElement.classList.contains("embed");
+  const leave = (href) => (EMBED ? parent.postMessage({ reins: "go", href }, location.origin) : location.assign(href));
+  if (EMBED) {
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest?.("a[href]");
+      const href = a?.getAttribute("href") || "";
+      if (!a || a.target === "_blank" || a.hasAttribute("download") || !href.startsWith("/") || href.startsWith("/api/")) return;
+      e.preventDefault();
+      leave(href);
+    }, true);
+    addEventListener("keydown", (e) => e.key === "Escape" && !document.querySelector(".sc-modal") && parent.postMessage({ reins: "close" }, location.origin));
+  }
   const studioHref = () => (S.me && (S.me.role === "marketer" || S.me.role === "investor") ? "/lite" : "/");
   const stopPolls = () => {
     S.polls.forEach(clearInterval);
@@ -1115,7 +1128,7 @@
     }
     const me = u.handle === S.me.handle;
     head(u.name, `@${u.handle}`,
-      me ? btn("Edit profile", () => (location.href = "/lite#profile"), "ghost", "edit") : null,
+      me ? btn("Edit profile", () => leave("/lite#profile"), "ghost", "edit") : null,
       !me ? btn("Message", () => (location.hash = `#/dm/${u.handle}`), "ghost", "dm") : null,
       !me ? personRow(u).lastChild : null);
     body(h("div", { class: "sc-pane" },

@@ -1061,3 +1061,10 @@ p.bad { color: var(--red); display: flex; gap: 6px; align-items: center; }
 
 /* ---------------------------------------------------------------- reduce motion */
 .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+
+/* ---------- shown inside the VS Code studio (/lite?embed=...): the page only ---------- */
+html.embed .app { display: block; padding: 0; }
+html.embed .titlebar, html.embed .activitybar, html.embed .sidebar, html.embed .aidock,
+html.embed .statusbar, html.embed .tabs, html.embed .panel, html.embed .panel-resizer, html.embed .tour, html.embed .resizer { display: none !important; }
+html.embed .workbench { position: fixed; inset: 0; margin: 0 !important; border-radius: 0; box-shadow: none; background: transparent; }
+html.embed body { background: var(--bg, transparent); }

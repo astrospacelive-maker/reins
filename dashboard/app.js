@@ -109,7 +109,7 @@ const S = {
 
 // ---------------------------------------------------------------- theme
 function applyTheme() {
-  const pref = localStorage.getItem("reins.theme") || "system";
+  const pref = window.reinsThemePref ? reinsThemePref() : localStorage.getItem("reins.theme") || "system";
   const dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("#themeBtn").innerHTML = icon(dark ? "sun" : "moon");
@@ -126,7 +126,7 @@ $("#themeBtn").addEventListener("click", () => {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 $("#logoutBtn").addEventListener("click", async () => {
   await api("/api/logout", {}).catch(() => {});
-  location.replace("/login.html");
+  window.top.location.replace("/login.html");
 });
 
 // ---------------------------------------------------------------- activity bar + sidebar
@@ -3377,9 +3377,13 @@ async function refreshState() {
 $("#savedPill").addEventListener("click", () => showView("savings"));
 
 // ---------------------------------------------------------------- boot
+// Shown inside the VS Code studio (/lite?embed=profile|settings): only the page, no studio
+// chrome, and nothing that would change the light studio's own layout or start a tour.
+const EMBED = document.documentElement.classList.contains("embed") ? new URLSearchParams(location.search).get("embed") : "";
 (async function boot() {
   await refreshState();
   await initMonaco();
+  if (EMBED) return setInterval(refreshState, 5000);
   setDock(localStorage.getItem("reins.ai") !== "0");
   if (localStorage.getItem("reins.panelOpen") !== "1") {
     $("#panel").classList.add("collapsed");

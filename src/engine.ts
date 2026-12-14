@@ -105,7 +105,9 @@ export function brandEngine(dir: string): void {
   });
   // Keep everything local: webviews from this server (not a Microsoft CDN), no voice service,
   // no self-update (Reins pins and verifies the engine version itself).
-  for (const k of ["aiConfig", "webviewContentExternalBaseUrlTemplate", "voiceWsUrl", "updateUrl", "builtInExtensionsEnabledWithAutoUpdates"]) delete p[k];
+  for (const k of ["aiConfig", "webviewContentExternalBaseUrlTemplate", "voiceWsUrl", "updateUrl"]) delete p[k];
+  // Emptied, not deleted: the server iterates over these lists and crashes when one is missing.
+  for (const k of ["builtInExtensionsEnabledWithAutoUpdates", "sessionsWindowAllowedExtensions"]) p[k] = [];
   writeFileSync(pj, JSON.stringify(p, null, 2));
 
   const brand = join(PKG_ROOT, "dashboard", "brand");
@@ -128,9 +130,17 @@ export function brandEngine(dir: string): void {
 
   const wbDir = join(dir, "out", "vs", "code", "browser", "workbench");
   const html = join(wbDir, "workbench.html");
-  const glass = join(PKG_ROOT, "studio", "reins-glass.css");
-  if (existsSync(glass)) copyFileSync(glass, join(wbDir, "reins-glass.css"));
+  // Glass look, and the Reins bar: internet speed, Socials and your profile in the title bar.
+  for (const f of ["reins-glass.css", "reins-bar.css", "reins-bar.js"]) {
+    const from = join(PKG_ROOT, "studio", f);
+    if (existsSync(from)) copyFileSync(from, join(wbDir, f));
+  }
   let h = readFileSync(html, "utf8");
+  if (!h.includes("reins-bar.js")) {
+    const base = "{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench";
+    h = h.replace("</head>", `\t<link rel="stylesheet" href="${base}/reins-bar.css">\n\t\t<script defer src="${base}/reins-bar.js"></script>\n\t</head>`);
+    writeFileSync(html, h);
+  }
   if (!h.includes("reins-glass.css")) {
     h = h.replace(
       /(<link rel="stylesheet" href="\{\{WORKBENCH_WEB_BASE_URL\}\}\/out\/vs\/code\/browser\/workbench\/workbench\.css">)/,
@@ -179,6 +189,9 @@ export async function startEngine(workspace: string, log: (s: string) => void = 
     "--default-folder", workspace,
     "--accept-server-license-terms",
     "--disable-telemetry",
+    // The folder is the user's own project, opened by them: Restricted Mode would switch off
+    // the Reins extension and most of the editor.
+    "--disable-workspace-trust",
   ];
   const child = spawn(node, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, VSCODE_CLI: "", ELECTRON_RUN_AS_NODE: "", REINS_URL: reinsUrl, REINS_HOME: HOME } });
   let tail = ""; // the engine's last words, shown if it fails to start

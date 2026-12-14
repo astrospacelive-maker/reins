@@ -263,6 +263,10 @@ function activate(context) {
   context.subscriptions.push(vscode.window.registerTreeDataProvider("reins.supervisor", taskTree));
   const skillView = vscode.window.createTreeView("reins.skills", { treeDataProvider: skillTree });
   context.subscriptions.push(skillView);
+  // The secondary side bar is empty in Reins (its chat is not part of the engine): close it once.
+  if (!context.globalState.get("reins.auxClosed")) {
+    vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar").then(() => context.globalState.update("reins.auxClosed", true), () => {});
+  }
 
   statusTask = vscode.window.createStatusBarItem("reins.task", vscode.StatusBarAlignment.Left, 50);
   statusTask.name = "Reins supervisor";

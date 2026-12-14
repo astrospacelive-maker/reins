@@ -188,6 +188,12 @@ test("http: security headers, auth required, foreign host and origin refused", a
   assert.equal(r.status, 401);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal(r.headers.get("x-frame-options"), "DENY");
+  // Pages shown in the VS Code studio's sheet may be framed by Reins itself, and only by it.
+  const emb = await raw("/social.html?embed=1");
+  assert.match(emb.headers.get("content-security-policy"), /frame-ancestors 'self'/);
+  assert.equal(emb.headers.get("x-frame-options"), "SAMEORIGIN");
+  assert.match((await raw("/social.html")).headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.match((await raw("/login.html?embed=1")).headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal((await raw("/", {}, "GET")).status, 302);
   // fetch() cannot set Host, so use a raw request like a DNS-rebinding page would.
   const hostStatus = await new Promise((res) =>
@@ -397,10 +403,10 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   const fakeDir = mkdtempSync(join(tmpdir(), "reins-brand-"));
   mkdirSync(join(fakeDir, "out", "vs", "code", "browser", "workbench"), { recursive: true });
   mkdirSync(join(fakeDir, "resources", "server"), { recursive: true });
-  writeFileSync(join(fakeDir, "product.json"), JSON.stringify({ nameShort: "VSCodium", webviewContentExternalBaseUrlTemplate: "https://{{uuid}}.vscode-cdn.net/x", voiceWsUrl: "wss://x", updateUrl: "https://x" }));
+  writeFileSync(join(fakeDir, "product.json"), JSON.stringify({ nameShort: "VSCodium", webviewContentExternalBaseUrlTemplate: "https://{{uuid}}.vscode-cdn.net/x", voiceWsUrl: "wss://x", updateUrl: "https://x", builtInExtensionsEnabledWithAutoUpdates: ["GitHub.copilot-chat"] }));
   writeFileSync(join(fakeDir, "resources", "server", "manifest.json"), JSON.stringify({ name: "VSCodium" }));
   writeFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"),
-    '<meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">');
+    '<html><head><meta name="apple-mobile-web-app-title" content="Code">\n<link rel="stylesheet" href="{{WORKBENCH_WEB_BASE_URL}}/out/vs/code/browser/workbench/workbench.css">\n</head><body></body></html>');
   eng.brandEngine(fakeDir);
   eng.brandEngine(fakeDir); // idempotent
   const { readFileSync, existsSync } = await import("node:fs");
@@ -411,8 +417,18 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   assert.equal(prod.webviewContentExternalBaseUrlTemplate, undefined);
   assert.equal(prod.voiceWsUrl, undefined);
   assert.equal(prod.updateUrl, undefined);
+  // The server iterates over these lists: emptied, never removed, or the engine exits at start.
+  assert.deepEqual(prod.builtInExtensionsEnabledWithAutoUpdates, []);
+  assert.deepEqual(prod.sessionsWindowAllowedExtensions, []);
   const html = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "workbench.html"), "utf8");
   assert.equal(html.match(/reins-glass\.css/g).length, 1);
+  // The Reins bar (speed, Socials, profile) is loaded once, from the workbench's own folder.
+  assert.equal(html.match(/<script defer src="\{\{WORKBENCH_WEB_BASE_URL\}\}\/out\/vs\/code\/browser\/workbench\/reins-bar\.js"><\/script>/g).length, 1);
+  assert.ok(html.indexOf("reins-bar.js") < html.indexOf("</head>"));
+  const barJs = readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-bar.js"), "utf8");
+  new Function(barJs); // parses
+  assert.ok(!/innerHTML|eval\(|new Function/.test(barJs), "the bar builds its DOM without HTML strings");
+  assert.ok(existsSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-bar.css")));
   assert.ok(readFileSync(join(fakeDir, "out", "vs", "code", "browser", "workbench", "reins-glass.css"), "utf8").includes("backdrop-filter"));
   // the Reins extension is installed as a built-in, and every file its manifest names exists
   const extDir = join(fakeDir, "extensions", "reins-studio");
