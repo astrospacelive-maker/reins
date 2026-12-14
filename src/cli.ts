@@ -133,6 +133,13 @@ async function main(): Promise<void> {
       if (r.verdict === "block") process.exitCode = 1;
       break;
     }
+    case "map": {
+      const { buildCodeMap } = await import("./codemap.js");
+      const m = buildCodeMap(process.cwd(), process.argv[3] ?? "", flag("query") ?? "");
+      console.log(m.text);
+      console.log(`\n${m.files.length} files · map ${m.tokensMap} tokens instead of ${m.tokensAll}`);
+      break;
+    }
     case "stats": {
       const { savings } = await import("./stats.js");
       console.log(JSON.stringify(savings(), null, 2));

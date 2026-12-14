@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { refine } from "./refine.js";
@@ -7,16 +8,20 @@ import { acknowledge, activeLock, checkpoint, finishTask, startTask } from "./su
 import { issueChallenge, submitChallenge } from "./verify.js";
 import { savings } from "./stats.js";
 import { scanFiles } from "./scanner.js";
+import { buildCodeMap, getMapRoot } from "./codemap.js";
+import { Workspace } from "./files.js";
+import { countTokens } from "./tokens.js";
 import { requestApproval } from "./chat.js";
 
 export const VERSION = "0.1.0";
 
 const INSTRUCTIONS = `Reins keeps you efficient and on task for the user.
 1. When the user's request is long or unclear, call refine_prompt and follow the brief it returns.
-2. Load the matching skill with get_skill before domain work (video, code, web-security, ...). Always follow get_skill("core").
-3. For multi-step work: verify_agent_start / verify_agent_submit once, then start_task, then call checkpoint before each significant action.
-4. A "redirect" verdict means change course now. A "strike" is a warning. Three strikes lock every Reins tool until you call acknowledge_correction with the user's goal restated faithfully.
-5. Call finish_task when done. Keep replies short.`;
+2. Before opening files, call code_map (optionally with a folder or a query) and then read only the lines you need with read_lines or your own reader.
+3. Load the matching skill with get_skill before domain work (video, code, web-security, ...). Always follow get_skill("core").
+4. For multi-step work: verify_agent_start / verify_agent_submit once, then start_task, then call checkpoint before each significant action.
+5. A "redirect" verdict means change course now. A "strike" is a warning. Three strikes lock every Reins tool until you call acknowledge_correction with the user's goal restated faithfully.
+6. Call finish_task when done. Keep replies short.`;
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -111,6 +116,51 @@ export function createMcpServer(source: "mcp" = "mcp", chatId?: string): McpServ
         const s = getSkill(id);
         if (s?.risk?.verdict === "block") return json({ refused: true, reason: `The Reins safety scan blocked skill "${id}": ${s.risk.findings[0]?.why}. Tell the user; do not follow it.` }, true);
         return s ? json(`# ${s.title}\n\n${s.body}`) : json({ error: `No skill "${id}". Call list_skills.` }, true);
+      }),
+  );
+
+  server.registerTool(
+    "code_map",
+    {
+      title: "Project map",
+      description:
+        "A compact table of contents of the project: every source file with its functions, classes and types and their line numbers, plus which local files it uses. Read this first, then open only the lines you need. Much cheaper than reading files.",
+      inputSchema: {
+        folder: z.string().max(300).optional().describe("Only this folder, relative to the project root"),
+        query: z.string().max(200).optional().describe("Only files or symbols whose names contain these words"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ folder, query }) =>
+      guard("code_map", () => {
+        const root = getMapRoot();
+        const sub = folder ? new Workspace(root).resolve(folder).slice(root.length).replace(/^[\\/]+/, "") : "";
+        const m = buildCodeMap(root, sub, query ?? "");
+        // Estimated saving: the files a model would otherwise skim, capped so it is never overstated.
+        const avoided = Math.min(Math.max(0, m.tokensAll - m.tokensMap), 4000);
+        logEvent({ kind: "codemap", source, tokensBefore: m.tokensAll, tokensAfter: m.tokensMap, tokensSaved: avoided, detail: { files: m.files.length } });
+        return json(`${m.files.length} files · map ${m.tokensMap} tokens instead of ${m.tokensAll}${m.truncated ? " · truncated" : ""}\n\n${m.text || "No source files found."}`);
+      }),
+  );
+
+  server.registerTool(
+    "read_lines",
+    {
+      title: "Read part of a file",
+      description: "Read only the given lines of a project file (use the line numbers from code_map). Up to 400 lines per call.",
+      inputSchema: { path: z.string().min(1).max(400), start: z.number().int().min(1), end: z.number().int().min(1) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ path, start, end }) =>
+      guard("read_lines", () => {
+        const abs = new Workspace(getMapRoot()).resolve(path);
+        const lines = readFileSync(abs, "utf8").split(/\r?\n/);
+        const to = Math.min(end, start + 399, lines.length);
+        const part = lines.slice(start - 1, to).map((l, i) => `${String(start + i).padStart(5)}  ${l}`).join("\n");
+        const whole = countTokens(lines.join("\n"));
+        const used = countTokens(part);
+        logEvent({ kind: "partial-read", source, tokensBefore: whole, tokensAfter: used, tokensSaved: Math.max(0, whole - used) });
+        return json(`${path} lines ${start}-${to} of ${lines.length}\n${part}`);
       }),
   );
 

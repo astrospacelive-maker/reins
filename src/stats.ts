@@ -20,7 +20,8 @@ export interface Savings {
  * Two kinds of saving, reported separately so nothing is overstated:
  *  - compressionSaved: measured. Tokens removed from prompts by refine_prompt.
  *  - avoidedTokens: estimated. Off-track actions that were stopped, times
- *    REINS_AVOIDED_PER_BLOCK (default 1500).
+ *    REINS_AVOIDED_PER_BLOCK (default 1500), plus lean reading: a code map
+ *    (capped at 4000 per call) and the unread part of files read by line range.
  */
 export function savings(): Savings {
   const db = getDb();
@@ -32,6 +33,7 @@ export function savings(): Savings {
         COALESCE(SUM(CASE WHEN kind='refine' THEN tokens_after END),0) AS ta,
         COALESCE(SUM(CASE WHEN kind='refine' THEN tokens_saved END),0) AS cs,
         SUM(kind IN ('block','strike')) AS blocked,
+        COALESCE(SUM(CASE WHEN kind IN ('codemap','partial-read') THEN tokens_saved END),0) AS lean,
         SUM(kind='strike') AS strikes,
         COALESCE(SUM(CASE WHEN kind IN ('block','strike') THEN tokens_saved END),0) AS avoided
        FROM events`,
@@ -42,7 +44,8 @@ export function savings(): Savings {
     .get() as Record<string, number | null>;
   const v = db.prepare(`SELECT COUNT(*) n FROM agents WHERE verified = 1`).get() as { n: number };
   const compressionSaved = Number(r.cs ?? 0);
-  const avoided = Number(r.avoided ?? 0);
+  // Lean reading (code_map, read_lines) counts as estimated, next to stopped actions.
+  const avoided = Number(r.avoided ?? 0) + Number(r.lean ?? 0);
   const total = compressionSaved + avoided;
   const price = pricePerMillion();
   return {

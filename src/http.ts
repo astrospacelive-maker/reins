@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
 import { scanFiles, summary as scanSummary } from "./scanner.js";
+import { setMapRoot } from "./codemap.js";
 import { attachChat, deleteChat, IMAGE_TYPES, listChats, readChat } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
@@ -70,6 +71,7 @@ function engineCookie(raw: string | undefined, token: string): string {
 
 export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
   const ws = new Workspace(opts.dir);
+  setMapRoot(ws.root);
   const DASH = join(PKG_ROOT, "dashboard");
   const STATIC_ROOTS: Record<string, string> = {
     "/vendor/monaco/": join(pkgDir("monaco-editor"), "min"),
