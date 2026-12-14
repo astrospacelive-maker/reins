@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { chmodSync, existsSync, statSync } from "node:fs";
 import { HANDOFF_PROMPT, writeHandoff } from "./handoff.js";
 import { delimiter, join } from "node:path";
 import { createRequire } from "node:module";
@@ -12,6 +12,24 @@ try {
 } catch {
   pty = null;
 }
+
+/**
+ * macOS and Linux: node-pty starts shells through a small "spawn-helper" program. npm can unpack it
+ * without the execute bit, and then every terminal fails with "posix_spawnp failed". Restore it once.
+ */
+function fixSpawnHelper(): void {
+  if (process.platform === "win32" || !pty) return;
+  try {
+    const root = join(require.resolve("node-pty/package.json"), "..");
+    for (const dir of [`prebuilds/${process.platform}-${process.arch}`, "build/Release", "build/Debug"]) {
+      const helper = join(root, dir, "spawn-helper");
+      if (existsSync(helper) && (statSync(helper).mode & 0o111) !== 0o111) chmodSync(helper, 0o755);
+    }
+  } catch {
+    /* read-only install: the spawn error below explains it */
+  }
+}
+fixSpawnHelper();
 
 export const terminalsAvailable = () => pty !== null;
 
@@ -80,7 +98,17 @@ export function attachTerminal(ws: WebSocket, cwd: string, startCli?: string, ha
   }
   const sh = defaultShell();
   const env = { ...process.env, TERM_PROGRAM: "reins", COLORTERM: "truecolor" } as Record<string, string>;
-  const term = pty.spawn(sh.file, sh.args, { name: "xterm-256color", cols: 100, rows: 28, cwd, env });
+  let term: ReturnType<Pty["spawn"]>;
+  try {
+    term = pty.spawn(sh.file, sh.args, { name: "xterm-256color", cols: 100, rows: 28, cwd, env });
+  } catch (e) {
+    // Never let a terminal take Reins down: report it in the terminal and stop.
+    if (ws.readyState === ws.OPEN) {
+      ws.send(`\r\nThe terminal could not start (${(e as Error).message}). Shell: ${sh.file}\r\n`);
+      ws.close();
+    }
+    return;
+  }
 
   term.onData((d) => {
     if (ws.readyState === ws.OPEN) ws.send(d);
