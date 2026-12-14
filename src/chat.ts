@@ -19,6 +19,10 @@ interface Chat {
   ws: WebSocket;
   cwd: string;
   mode: ChatMode;
+  model: string;
+  effort: string;
+  busy: boolean;
+  restartAfterTurn: boolean;
   child: ChildProcess | null;
   sessionId: string | null;
   allowAlways: Set<string>;
@@ -28,6 +32,8 @@ interface Chat {
 const chats = new Map<string, Chat>();
 
 const READ_ONLY = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "NotebookRead", "BashOutput", "ExitPlanMode"]);
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const okModel = (m: unknown): m is string => typeof m === "string" && /^[a-z][a-z0-9.\-[\]]{1,60}$/i.test(m);
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 /** Called by the chat's own MCP "approve" tool (Claude Code's --permission-prompt-tool). */
@@ -69,11 +75,29 @@ function claudeCommand(chat: Chat): { file: string; args: string[]; shell: boole
     "--mcp-config", q(chat.mcpConfig),
     "--permission-prompt-tool", "mcp__reins_chat__approve",
   ];
+  if (chat.model !== "default") args.push("--model", chat.model);
+  if (EFFORTS.includes(chat.effort)) args.push("--effort", chat.effort);
   if (chat.sessionId && /^[\w-]{8,64}$/.test(chat.sessionId)) args.push("--resume", chat.sessionId);
   const stub = process.env.REINS_CLAUDE_BIN; // tests: a script that speaks the same protocol
   if (stub) return { file: process.execPath, args: [stub, ...args.map((a) => a.replace(/^"|"$/g, ""))], shell: false };
   // npm installs claude.cmd on Windows, which needs a shell; arguments above are fixed and quoted.
-  return { file: "claude", args, shell: process.platform === "win32" };
+  // On Windows it is one command line (every part above is fixed or quoted), so Node has nothing to concatenate.
+  if (process.platform === "win32") return { file: ["claude", ...args].join(" "), args: [], shell: true };
+  return { file: "claude", args, shell: false };
+}
+
+/** Model, effort and plan mode are start-up flags: the next message starts Claude again and resumes the same conversation. */
+function restartIdle(chat: Chat) {
+  chat.restartAfterTurn = false;
+  const old = chat.child;
+  chat.child = null;
+  old?.stdin?.end();
+  setTimeout(() => old?.kill(), 5000);
+}
+function requestRestart(chat: Chat) {
+  if (!chat.child) return;
+  if (chat.busy) chat.restartAfterTurn = true;
+  else restartIdle(chat);
 }
 
 function start(chat: Chat) {
@@ -97,6 +121,8 @@ function start(chat: Chat) {
       }
       if (ev.type === "system" && ev.subtype === "init" && typeof ev.session_id === "string") chat.sessionId = ev.session_id;
       if (ev.type === "result") {
+        chat.busy = false;
+        if (chat.restartAfterTurn) restartIdle(chat);
         logEvent({ kind: "ai-usage", source: "chat", detail: { cost: ev.total_cost_usd, turns: ev.num_turns, ms: ev.duration_ms } });
         if (ev.is_error && /log ?in|authenticat|api key|credential/i.test(String(ev.result ?? ""))) send(chat, { t: "auth" });
       }
@@ -114,8 +140,18 @@ function start(chat: Chat) {
   });
 }
 
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** At most 5 images of up to 5 MB each; anything else is dropped. */
+function chatImages(v: unknown) {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 5)
+    .filter((x) => x && IMAGE_TYPES.includes(x.media) && typeof x.data === "string" && x.data.length < 7_000_000 && /^[A-Za-z0-9+/=]+$/.test(x.data))
+    .map((x) => ({ type: "image", source: { type: "base64", media_type: x.media as string, data: x.data as string } }));
+}
+
 /** One browser WebSocket = one chat. Messages: send, approval, interrupt, mode. */
-export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; resume?: string; port: number }): void {
+export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; resume?: string; model?: string; effort?: string; port: number }): void {
   const id = randomUUID();
   const dir = join(HOME, "chat");
   mkdirSync(dir, { recursive: true });
@@ -131,6 +167,10 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     ws,
     cwd,
     mode: (["ask", "auto", "plan"] as const).find((m) => m === opts.mode) ?? "ask",
+    model: okModel(opts.model) ? opts.model : "default",
+    effort: EFFORTS.includes(opts.effort ?? "") ? opts.effort! : "",
+    busy: false,
+    restartAfterTurn: false,
     child: null,
     sessionId: opts.resume && /^[\w-]{8,64}$/.test(opts.resume) ? opts.resume : null,
     allowAlways: new Set(),
@@ -138,30 +178,40 @@ export function attachChat(ws: WebSocket, cwd: string, opts: { mode?: string; re
     mcpConfig,
   };
   chats.set(id, chat);
-  send(chat, { t: "ready", mode: chat.mode });
+  send(chat, { t: "ready", mode: chat.mode, model: chat.model, effort: chat.effort });
 
   ws.on("message", (raw) => {
-    let m: { t?: string; text?: unknown; id?: unknown; decision?: unknown; mode?: unknown };
+    let m: { t?: string; text?: unknown; images?: unknown; id?: unknown; decision?: unknown; mode?: unknown; model?: unknown; effort?: unknown };
     try {
       m = JSON.parse(String(raw));
     } catch {
       return;
     }
-    if (m.t === "send" && typeof m.text === "string" && m.text.trim() && m.text.length < 200_000) {
+    const images = chatImages(m.images);
+    if (m.t === "send" && typeof m.text === "string" && (m.text.trim() || images.length) && m.text.length < 200_000) {
       if (!chat.child) start(chat);
-      chat.child?.stdin?.write(JSON.stringify({ type: "user", message: { role: "user", content: m.text } }) + "\n");
+      chat.busy = true;
+      // Screenshots go to Claude as image blocks next to the text, exactly as the API expects them.
+      const content = images.length ? [...images, ...(m.text.trim() ? [{ type: "text", text: m.text }] : [])] : m.text;
+      chat.child?.stdin?.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
     } else if (m.t === "approval" && typeof m.id === "string") {
       const r = chat.pending.get(m.id);
       if (r) (chat.pending.delete(m.id), r(m.decision === "allow" || m.decision === "always" ? m.decision : "deny"));
     } else if (m.t === "interrupt") {
       for (const r of chat.pending.values()) r("deny");
       chat.pending.clear();
+      chat.busy = false;
       chat.child?.kill();
     } else if (m.t === "mode" && typeof m.mode === "string" && ["ask", "auto", "plan"].includes(m.mode)) {
       const restart = m.mode === "plan" || chat.mode === "plan"; // plan mode is a start-up flag
       chat.mode = m.mode as ChatMode;
-      if (restart && chat.child) chat.child.kill();
+      if (restart) requestRestart(chat);
       send(chat, { t: "mode", mode: chat.mode });
+    } else if (m.t === "settings") {
+      if (okModel(m.model)) chat.model = m.model;
+      if (typeof m.effort === "string" && (m.effort === "" || EFFORTS.includes(m.effort))) chat.effort = m.effort;
+      requestRestart(chat);
+      send(chat, { t: "settings", model: chat.model, effort: chat.effort });
     }
   });
   ws.on("close", () => {

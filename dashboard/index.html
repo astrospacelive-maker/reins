@@ -96,8 +96,10 @@
           <label class="mode-pill" title="Refine automatically before sending"><input type="checkbox" id="autoRefine" /><span data-icon="wand"></span>Refine</label>
           <span class="meta" id="composerMeta"></span>
           <div class="grow"></div>
+          <button class="chip-btn hidden" id="modeChip" type="button" title="How much Claude may do on its own" aria-haspopup="menu"></button>
           <button class="send-btn" id="sendBtn" type="button" title="Send (Enter)" data-icon="send"></button>
         </div>
+        <div class="composer-sub hidden" id="composerSub"><button class="model-chip" id="modelChip" type="button" aria-haspopup="dialog" title="Model and effort"></button></div>
       </div>
     </aside>
 

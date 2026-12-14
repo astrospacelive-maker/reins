@@ -457,6 +457,30 @@ test("chat: Claude Code events stream to the chat; tools pass the supervisor, th
   assert.ok(msgs.slice(before).some((m) => m.t === "ev" && JSON.stringify(m.ev).includes("Stopped: Reins")));
   sup.adminSetStatus(task.id, "done");
 
+  // A pasted screenshot reaches Claude as an image block; junk is dropped.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==";
+  c.send(JSON.stringify({ t: "send", text: "what is on this screenshot?", images: [{ media: "image/png", data: png }, { media: "text/html", data: "PGI+" }] }));
+  const seen = await until((m) => m.t === "ev" && JSON.stringify(m.ev).includes("I can see"));
+  assert.match(JSON.stringify(seen.ev), /I can see 1 image\(s\): image\/png/);
+  // Terminal AIs get a private file path instead.
+  const up = await fetch(`${origin}/api/upload`, { method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ media: "image/png", data: png }) });
+  const { path: saved } = await up.json();
+  assert.ok(saved.startsWith(join(HOME, "uploads")) && saved.endsWith(".png"));
+  const bad = await fetch(`${origin}/api/upload`, { method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ media: "image/svg+xml", data: "PHN2Zz4=" }) });
+  assert.equal(bad.status, 400, "svg (scriptable) refused");
+
+  // Model and effort: applied by restarting between turns; the conversation resumes.
+  c.send(JSON.stringify({ t: "settings", model: "sonnet", effort: "high" }));
+  await until((m) => m.t === "settings" && m.model === "sonnet");
+  c.send(JSON.stringify({ t: "send", text: "what is on this one?", images: [{ media: "image/png", data: png }] }));
+  const init2 = await until((m) => m.t === "ev" && m.ev.type === "system" && m.ev.model === "claude-sonnet-5-5");
+  assert.equal(init2.ev.effort, "high");
+  assert.equal(init2.ev.session_id, "6f1d2c3b-0000-4000-8000-00000000c1a0", "same conversation resumed");
+  c.send(JSON.stringify({ t: "settings", model: "rm -rf", effort: "nonsense" }));
+  const kept = await until((m) => m.t === "settings" && msgs.filter((x) => x.t === "settings").length >= 2);
+  assert.equal(kept.model, "sonnet", "invalid model ignored");
+  assert.equal(kept.effort, "high", "invalid effort ignored");
+
   // A sign-in problem becomes a clear "sign in" event.
   c.send(JSON.stringify({ t: "send", text: "login please" }));
   await until((m) => m.t === "auth");

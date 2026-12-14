@@ -1,21 +1,21 @@
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer, VERSION } from "./mcp.js";
-import { attachChat } from "./chat.js";
+import { attachChat, IMAGE_TYPES } from "./chat.js";
 import {
   apiToken, createSession, endSession, hasBearer, isLocalRequest, readJson, rotateApiToken,
   securityHeaders, sessionCookie, sessionOf, twoFactorEnabled, verifyLogin,
 } from "./security.js";
 import { refine } from "./refine.js";
 import { allSkills, getSkill, PKG_ROOT, USER_SKILLS_DIR } from "./skills.js";
-import { logEvent, recentEvents } from "./db.js";
+import { HOME, logEvent, recentEvents } from "./db.js";
 import { adminSetStatus, listTasks, startTask } from "./supervisor.js";
 import { savings } from "./stats.js";
 import { Workspace } from "./files.js";
@@ -242,6 +242,16 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       const port = Number(req.headers.host?.split(":")[1] ?? opts.port);
       return send(res, 200, connectConfigs(port, apiToken()));
     }
+    if (p === "/api/upload" && m === "POST") {
+      // A pasted screenshot for a terminal AI: saved privately, the AI gets its path.
+      const b = (await readJson(req, 8_000_000)) as { media?: string; data?: string };
+      if (!IMAGE_TYPES.includes(String(b.media)) || typeof b.data !== "string" || !/^[A-Za-z0-9+/=]+$/.test(b.data)) return send(res, 400, { error: "png, jpeg, gif or webp image required" });
+      const dir = join(HOME, "uploads");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `${randomUUID()}.${String(b.media).split("/")[1].replace("jpeg", "jpg")}`);
+      writeFileSync(file, Buffer.from(b.data, "base64"), { mode: 0o600 });
+      return send(res, 200, { path: file });
+    }
     if (p === "/api/ext" && m === "GET") return send(res, 200, { extensions: listExtensions(), permissions: PERMISSIONS });
     if (p === "/api/ext/install" && m === "POST") {
       const b = (await readJson(req, 10_000)) as { github?: string; folder?: string };
@@ -308,6 +318,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 });
+  const chatWss = new WebSocketServer({ noServer: true, maxPayload: 40_000_000 }); // room for screenshots
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const okOrigin = !!req.headers.origin && isLocalRequest(req);
@@ -333,8 +344,8 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
       return;
     }
     if (url.pathname === "/ws/chat" && okOrigin && sessionOf(req)) {
-      return wss.handleUpgrade(req, socket, head, (client) =>
-        attachChat(client, ws.root, { mode: url.searchParams.get("mode") ?? undefined, resume: url.searchParams.get("resume") ?? undefined, port: (server.address() as { port: number }).port }),
+      return chatWss.handleUpgrade(req, socket, head, (client) =>
+        attachChat(client, ws.root, { mode: url.searchParams.get("mode") ?? undefined, resume: url.searchParams.get("resume") ?? undefined, model: url.searchParams.get("model") ?? undefined, effort: url.searchParams.get("effort") ?? undefined, port: (server.address() as { port: number }).port }),
       );
     }
     if (url.pathname !== "/ws/term" || !okOrigin || !sessionOf(req)) {

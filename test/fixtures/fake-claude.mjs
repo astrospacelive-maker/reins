@@ -22,12 +22,25 @@ async function approve(tool_name, input) {
   return JSON.parse(r.content[0].text);
 }
 
-out({ type: "system", subtype: "init", cwd: process.cwd(), model: "claude-opus-5-5", permissionMode: arg("--permission-mode"), tools: ["Read", "Bash", "Edit"] });
+out({ type: "system", subtype: "init", cwd: process.cwd(), model: arg("--model") ? `claude-${arg("--model")}-5-5` : "claude-opus-5-5", effort: arg("--effort"), permissionMode: arg("--permission-mode"), tools: ["Read", "Bash", "Edit"] });
 let n = 0;
 for await (const line of createInterface({ input: process.stdin })) {
-  const text = JSON.parse(line).message.content;
+  const content = JSON.parse(line).message.content;
+  const text = Array.isArray(content) ? content.filter((c) => c.type === "text").map((c) => c.text).join("\n") : content;
+  const pics = Array.isArray(content) ? content.filter((c) => c.type === "image" && c.source?.type === "base64" && c.source.data) : [];
+  if (pics.length) {
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `I can see ${pics.length} image(s): ${pics.map((p) => p.source.media_type).join(", ")}.` }] } });
+    out({ type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.001, duration_ms: 900, usage: { input_tokens: 1500, output_tokens: 20 } });
+    continue;
+  }
   const id = (k) => `toolu_${++n}_${k}`;
   out({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "Plan the change." }] } });
+  if (/summary/i.test(text)) {
+    const md = "Loyihani ko'rib chiqdim. Qisqa xulosa:\n\n## Bu nima\n**Reins**: sun'iy intellekt bilan ishlashni tartibga soluvchi lokal dastur, versiyasi 0.1.0. Repo: `astrospacelive-maker/reins`, MIT.\n\n## Asosiy qismlar\n| Qism | Joyi | Vazifasi |\n|---|---|---|\n| CLI | `src/cli.ts` | `reins serve`, `stdio`, `2fa` buyruqlari |\n| MCP server | `src/mcp.ts` | `refine_prompt`, `get_skill`, `start_task` |\n| Nazoratchi | `src/supervisor.ts` | AI chetga chiqsa yo'naltiradi, 3 xatodan keyin bloklaydi |\n\n### Keyingi qadamlar\n1. Testlarni ishga tushirish\n2. README'ni yangilash\n   - skrinshotlar\n\n```bash\nnpm test\n```\n\n> Eslatma: `.env` faylini commit qilmang.";
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: md }] } });
+    out({ type: "result", subtype: "success", is_error: false, result: md, total_cost_usd: 0.004, duration_ms: 2100, usage: { input_tokens: 900, output_tokens: 300 } });
+    continue;
+  }
   if (/login/i.test(text)) {
     out({ type: "result", subtype: "success", is_error: true, result: "Invalid API key · Please run /login", total_cost_usd: 0 });
     continue;
@@ -44,3 +57,4 @@ for await (const line of createInterface({ input: process.stdin })) {
   out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: d2.behavior === "allow" ? "All 12 tests pass.\n\n- `README.md` read\n- tests run" : `Stopped: ${d2.message}` }] } });
   out({ type: "result", subtype: "success", is_error: false, result: "done", total_cost_usd: 0.0123, num_turns: 3, duration_ms: 4200, usage: { input_tokens: 1800, output_tokens: 240 } });
 }
+process.exit(0);

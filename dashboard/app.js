@@ -868,33 +868,53 @@ function createTerm(container, cli = "") {
 // ---------------------------------------------------------------- chat (Claude Code, drawn as a conversation)
 /** Small, safe Markdown: everything is escaped first, then a few patterns become tags. */
 function mdLite(src) {
-  const blocks = String(src ?? "").split(/```/);
-  return blocks
+  const inline = (s) =>
+    esc(s)
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1<i>$2</i>")
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const cells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const isSep = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
+  return String(src ?? "")
+    .split(/```/)
     .map((part, i) => {
       if (i % 2) {
         const nl = part.indexOf("\n");
-        return `<pre class="md-code"><code>${esc(nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "")}</code></pre>`;
+        const lang = nl >= 0 ? part.slice(0, nl).trim() : "";
+        return `<div class="md-codewrap">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}<pre class="md-code"><code>${esc(nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "")}</code></pre></div>`;
       }
-      const inline = (s) =>
-        esc(s)
-          .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-          .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-          .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?]|$)/g, "$1<i>$2</i>");
+      const lines = part.split("\n");
       const out = [];
-      let list = null;
-      for (const line of part.split("\n")) {
-        const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
-        if (li) {
-          if (!list) out.push((list = { items: [] }));
-          list.items.push(`<li>${inline(li[1])}</li>`);
+      for (let j = 0; j < lines.length; j++) {
+        const line = lines[j];
+        // table: a header row, a |---| row, then rows
+        if (/^\s*\|.*\|\s*$/.test(line) && isSep(lines[j + 1] || "")) {
+          const head = cells(line);
+          const rows = [];
+          j += 2;
+          while (j < lines.length && /^\s*\|.*\|\s*$/.test(lines[j])) rows.push(cells(lines[j++]));
+          j--;
+          out.push(`<div class="md-table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
           continue;
         }
-        list = null;
-        const hd = line.match(/^(#{1,4})\s+(.*)$/);
-        if (hd) out.push(`<div class="md-h">${inline(hd[2])}</div>`);
+        const ul = line.match(/^(\s*)[-*+]\s+(.*)$/);
+        const ol = line.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
+        if (ul || ol) {
+          const tag = ul ? "ul" : "ol";
+          const last = out[out.length - 1];
+          const item = `<li${(ul || ol)[1].length >= 2 ? ' class="sub"' : ""}>${inline(ul ? ul[2] : ol[3])}</li>`;
+          if (last && typeof last === "object" && last.tag === tag) last.items.push(item);
+          else out.push({ tag, start: ol ? Number(ol[2]) : 1, items: [item] });
+          continue;
+        }
+        const hd = line.match(/^(#{1,6})\s+(.*)$/);
+        if (hd) out.push(`<div class="md-h h${Math.min(hd[1].length, 3)}">${inline(hd[2])}</div>`);
+        else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) out.push("<hr>");
+        else if (/^\s*>\s?/.test(line)) out.push(`<blockquote>${inline(line.replace(/^\s*>\s?/, ""))}</blockquote>`);
         else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
       }
-      return out.map((x) => (typeof x === "string" ? x : `<ul>${x.items.join("")}</ul>`)).join("");
+      return out.map((x) => (typeof x === "string" ? x : `<${x.tag}${x.tag === "ol" && x.start !== 1 ? ` start="${x.start}"` : ""}>${x.items.join("")}</${x.tag}>`)).join("");
     })
     .join("");
 }
@@ -927,13 +947,15 @@ const CHAT_MODES = [
 function createChat(container) {
   const id = ++termSeq;
   const log = h("div", { class: "chat-log", role: "log", "aria-live": "polite" });
-  const modeBtn = h("button", { class: "chat-mode", type: "button", title: "How much Claude may do on its own" });
-  const el = h("div", { class: "chat" }, h("div", { class: "chat-top" }, modeBtn, h("span", { class: "chat-model muted" }, "Claude Code")), log);
+  const el = h("div", { class: "chat" }, log);
   container.append(el);
-  let mode = localStorage.getItem("reins.chatMode") || "ask";
+  const mode = localStorage.getItem("reins.chatMode") || "ask";
+  const model = localStorage.getItem("reins.chatModel") || "default";
+  const effort = localStorage.getItem("reins.chatEffort") || "";
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const sock = new WebSocket(`${proto}://${location.host}/ws/chat?mode=${mode}`);
-  const t = { id, cli: "claude", chat: true, title: "Claude", el, sock, alive: true, started: Date.now(), transcript: [], tools: new Map(), busy: false };
+  const q = new URLSearchParams({ mode, model, effort });
+  const sock = new WebSocket(`${proto}://${location.host}/ws/chat?${q}`);
+  const t = { id, cli: "claude", chat: true, title: "Claude", el, sock, alive: true, started: Date.now(), transcript: [], tools: new Map(), busy: false, mode, model, effort, modelName: "" };
   const queue = [];
 
   const stick = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
@@ -945,25 +967,29 @@ function createChat(container) {
     return node;
   };
   const time = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const renderMode = () => {
-    modeBtn.replaceChildren(iconEl(mode === "plan" ? "book" : mode === "auto" ? "spark" : "shield"), CHAT_MODES.find((m) => m[0] === mode)[1], iconEl("chevdown"));
-  };
-  renderMode();
-  modeBtn.addEventListener("click", () =>
-    openMenu(modeBtn, [{ title: "Claude may", items: CHAT_MODES.map(([k, label]) => ({ label, icon: k === "plan" ? "book" : k === "auto" ? "spark" : "shield", k: k === mode ? "Current" : "", run: () => setMode(k) })) }]),
-  );
-  function setMode(k) {
-    mode = k;
+  const ctl = (msg) => (sock.readyState === 1 ? sock.send(JSON.stringify(msg)) : queue.push(JSON.stringify(msg)));
+  t.setMode = (k) => {
+    t.mode = k;
     localStorage.setItem("reins.chatMode", k);
-    renderMode();
-    if (sock.readyState === 1) sock.send(JSON.stringify({ t: "mode", mode: k }));
-  }
+    ctl({ t: "mode", mode: k });
+    renderChatChips();
+  };
+  t.setSettings = (m, e) => {
+    t.model = m;
+    t.effort = e;
+    localStorage.setItem("reins.chatModel", m);
+    localStorage.setItem("reins.chatEffort", e);
+    if (m !== "default") t.modelName = "";
+    ctl({ t: "settings", model: m, effort: e });
+    renderChatChips();
+  };
 
   // working indicator with elapsed time, like "Thinking… 12s"
   let workEl = null, workTimer = null, workStart = 0;
   const WORDS = ["Thinking", "Reading", "Working", "Checking"];
   function setBusy(on) {
     t.busy = on;
+    renderChatChips();
     clearInterval(workTimer);
     workEl?.remove();
     workEl = null;
@@ -980,14 +1006,16 @@ function createChat(container) {
     }, 1000);
   }
 
-  function userCard(text) {
-    t.transcript.push(`You (${time()}):\n${text}\n`);
+  function userCard(text, images = []) {
+    t.transcript.push(`You (${time()}):\n${images.length ? `[${images.length} image(s)]\n` : ""}${text}\n`);
     const body = h("div", { class: "body" });
     body.textContent = text.length > 1200 ? text.slice(0, 1200) + "…" : text;
-    add(h("div", { class: "msg-user" }, body, h("div", { class: "meta" }, time())));
+    const pics = images.length ? h("div", { class: "pics" }, ...images.map((i) => h("img", { src: i.url, alt: i.label, title: i.label }))) : "";
+    add(h("div", { class: "msg-user" }, pics, text.trim() ? body : "", h("div", { class: "meta" }, time())));
   }
   function aiText(text) {
     if (!text.trim()) return;
+    closeSteps();
     t.transcript.push(`Claude:\n${text}\n`);
     add(h("div", { class: "tl ai" }, h("div", { class: "md", html: mdLite(text) })));
   }
@@ -1012,7 +1040,44 @@ function createChat(container) {
     if (u.name === "TodoWrite") row.append(h("ul", { class: "todos" }, ...(u.input?.todos || []).map((x) => h("li", { class: x.status }, x.content))));
     t.tools.set(u.id, { row, name: u.name });
     t.transcript.push(`[${verb}] ${what ?? ""}`);
-    add(row);
+    stepsGroup().body.append(row);
+    updateSteps();
+    if (stick()) log.scrollTop = log.scrollHeight;
+  }
+  // Consecutive tool calls share one line, "Read 3 files, ran 2 commands", that opens on click.
+  function stepsGroup() {
+    const last = [...log.children].filter((x) => !x.classList.contains("chat-working")).pop();
+    if (last?.classList.contains("steps") && !last.dataset.closed) return last._g;
+    const body = h("div", { class: "steps-body" });
+    const sum = h("summary", {}, h("span", { class: "s-text" }), iconEl("chev"));
+    const d = add(h("details", { class: "tl steps", open: true }, sum, body));
+    d._g = { d, body, sum };
+    return d._g;
+  }
+  const PHRASE = { Read: ["Read", "file", "files"], Edit: ["Edited", "file", "files"], Write: ["Created", "file", "files"], Bash: ["Ran", "command", "commands"], Search: ["Searched", "time", "times"], "Find files": ["Listed files", "time", "times"], Fetch: ["Opened", "page", "pages"], "Web search": ["Searched the web", "time", "times"], Agent: ["Started", "agent", "agents"] };
+  function updateSteps() {
+    for (const d of log.querySelectorAll(".steps")) {
+      const counts = new Map();
+      let bad = 0, pending = 0;
+      for (const r of d._g.body.children) {
+        const v = r.querySelector(".line b")?.textContent || "";
+        counts.set(v, (counts.get(v) || 0) + 1);
+        if (r.classList.contains("bad")) bad++;
+        if (r.classList.contains("pending")) pending++;
+      }
+      const parts = [...counts].map(([v, n]) => (PHRASE[v] ? `${PHRASE[v][0]} ${n} ${n === 1 ? PHRASE[v][1] : PHRASE[v][2]}` : `${v}${n > 1 ? ` ×${n}` : ""}`));
+      const text = parts.map((p, i) => (i ? p.charAt(0).toLowerCase() + p.slice(1) : p)).join(", ");
+      d._g.sum.querySelector(".s-text").textContent = text + (bad ? ` · ${bad} failed` : "");
+      d.classList.toggle("pending", pending > 0);
+      d.classList.toggle("bad", bad > 0);
+      d.classList.toggle("ok", !pending && !bad);
+    }
+  }
+  function closeSteps() {
+    for (const d of log.querySelectorAll(".steps:not([data-closed])")) {
+      d.dataset.closed = "1";
+      if (d._g.body.children.length > 1 && !d.classList.contains("bad")) d.open = false;
+    }
   }
   function toolResult(r) {
     const tool = t.tools.get(r.tool_use_id);
@@ -1020,6 +1085,7 @@ function createChat(container) {
     const out = toolText(r.content);
     tool.row.classList.remove("pending");
     tool.row.classList.add(r.is_error ? "bad" : "ok");
+    queueMicrotask(updateSteps);
     if (tool.name === "Bash" || r.is_error) {
       const pre = h("pre", {});
       const lines = out.split("\n");
@@ -1082,8 +1148,8 @@ function createChat(container) {
     if (m.t !== "ev") return;
     const ev = m.ev;
     if (ev.type === "system" && ev.subtype === "init") {
-      if (ev.model) el.querySelector(".chat-model").textContent = ev.model.replace(/^claude-/, "").replace(/-(\d)-(\d)/, " $1.$2");
-      return;
+      if (ev.model) t.modelName = ev.model.replace(/^claude-/, "").replace(/-(\d+)-(\d+).*$/, " $1.$2").replace(/^./, (c) => c.toUpperCase());
+      return renderChatChips();
     }
     if (ev.type === "assistant") {
       for (const c of ev.message?.content || []) {
@@ -1095,6 +1161,7 @@ function createChat(container) {
       for (const c of ev.message?.content || []) if (c.type === "tool_result") toolResult(c);
     } else if (ev.type === "result") {
       setBusy(false);
+      closeSteps();
       if (ev.is_error && !/log ?in|api key/i.test(ev.result || "")) notice("bad", "Claude could not finish", String(ev.result || ev.subtype || "").slice(0, 400));
       if (!ev.is_error || ev.total_cost_usd) footer(ev);
     }
@@ -1108,10 +1175,10 @@ function createChat(container) {
     else notice("warn", "Chat closed", "Start a new chat with the + button.");
     renderDockTabs();
   };
-  t.sendText = (text) => {
-    if (!text.trim()) return;
-    userCard(text);
-    const msg = JSON.stringify({ t: "send", text });
+  t.sendText = (text, images = []) => {
+    if (!text.trim() && !images.length) return;
+    userCard(text, images);
+    const msg = JSON.stringify({ t: "send", text, images: images.map((i) => ({ media: i.media, data: i.data })) });
     sock.readyState === 1 ? sock.send(msg) : queue.push(msg);
     setBusy(true);
   };
@@ -1128,6 +1195,79 @@ function createChat(container) {
   };
   add(h("div", { class: "chat-hello" }, h("b", {}, "Chat with Claude"), h("div", { class: "small muted" }, "Write below. Claude reads and changes files in this workspace; Reins checks every action and asks you before anything is changed.")));
   return t;
+}
+
+const CHAT_MODELS = [
+  ["default", "Default (recommended)", "The model your Claude plan recommends"],
+  ["opus", "Opus", "For complex work and everyday tasks"],
+  ["fable", "Fable", "For your toughest challenges"],
+  ["sonnet", "Sonnet", "Most efficient for simpler tasks"],
+  ["haiku", "Haiku", "Fastest for quick answers"],
+];
+const EFFORTS = [["", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
+const MODE_ICON = { ask: "shield", auto: "spark", plan: "book" };
+const MODE_SHORT = { ask: "Ask", auto: "Auto", plan: "Plan" };
+
+/** Composer controls that belong to the chat: mode, model and effort, stop while it works. */
+function renderChatChips() {
+  const t = activeSession();
+  const chat = !!t?.chat && t.alive;
+  $("#modeChip").classList.toggle("hidden", !chat);
+  $("#composerSub").classList.toggle("hidden", !chat);
+  const send = $("#sendBtn");
+  const stop = chat && t.busy;
+  send.classList.toggle("stop", stop);
+  send.innerHTML = icon(stop ? "stop" : "send");
+  send.title = stop ? "Stop Claude" : "Send (Enter)";
+  composer.placeholder = stop ? "Queue another message…" : "Ask in your own words.  @ file   / commands";
+  if (!chat) return;
+  $("#modeChip").replaceChildren(iconEl(MODE_ICON[t.mode]), MODE_SHORT[t.mode]);
+  const name = t.model === "default" ? t.modelName || "Default" : CHAT_MODELS.find((m) => m[0] === t.model)?.[1] || t.model;
+  const eff = EFFORTS.find((e) => e[0] === t.effort)?.[1];
+  $("#modelChip").replaceChildren(h("span", {}, name), t.effort ? h("span", { class: "muted" }, eff) : "");
+}
+$("#modeChip").addEventListener("click", (e) => {
+  const t = activeSession();
+  if (!t?.chat) return;
+  openMenu(e.currentTarget, [{ title: "Claude may", items: CHAT_MODES.map(([k, label]) => ({ label, icon: MODE_ICON[k], k: k === t.mode ? "Current" : "", run: () => t.setMode(k) })) }]);
+});
+$("#modelChip").addEventListener("click", (e) => openModelMenu(e.currentTarget));
+
+function openModelMenu(anchor) {
+  const t = activeSession();
+  if (!t?.chat) return;
+  closeMenu();
+  let eff = t.effort;
+  const list = h("ul", { role: "listbox", "aria-label": "Select a model" });
+  const pick = (id) => (t.setSettings(id, eff), closeMenu());
+  for (const [id, name, sub] of CHAT_MODELS) {
+    const on = id === t.model;
+    list.append(h("li", { class: `model-opt${on ? " on" : ""}`, role: "option", "aria-selected": on ? "true" : "false", tabindex: "0", onclick: () => pick(id), onkeydown: (ev) => ev.key === "Enter" && pick(id) },
+      h("div", {}, h("div", { class: "nm" }, id === "default" && t.modelName ? `${name} · ${t.modelName}` : name), h("div", { class: "sub" }, sub)),
+      on ? iconEl("check") : ""));
+  }
+  const dots = h("div", { class: "effort-dots", role: "radiogroup", "aria-label": "Effort" });
+  const effLabel = h("span", { class: "muted" });
+  const paint = () => {
+    effLabel.textContent = `(${EFFORTS.find((x) => x[0] === eff)[1]})`;
+    dots.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === eff));
+  };
+  for (const [v, label] of EFFORTS) {
+    dots.append(h("button", { type: "button", role: "radio", "data-v": v, title: label, "aria-label": label, onclick: () => ((eff = v), paint(), t.setSettings(t.model, eff)) }));
+  }
+  paint();
+  const el = h("div", { class: "menu model-menu" },
+    h("div", { class: "sec" }, "Select a model"), list,
+    h("div", { class: "effort-row" }, h("span", {}, "Effort ", effLabel), dots),
+    h("div", { class: "hint" }, "Applies from your next message. The conversation continues."));
+  M.el = el;
+  M.onClose = null;
+  M.items = [];
+  document.body.append(h("div", { class: "overlay clear", onclick: closeMenu }), el);
+  const r = anchor.getBoundingClientRect();
+  el.style.left = `${Math.max(8, Math.min(window.innerWidth - el.offsetWidth - 8, r.left))}px`;
+  el.style.top = `${Math.max(8, r.top - el.offsetHeight - 8)}px`;
+  el.querySelector(".model-opt.on, .model-opt")?.focus();
 }
 
 function terminalsReady() {
@@ -1239,6 +1379,7 @@ function newSession(cli, force = false, view = cli === "claude" ? localStorage.g
 
 function focusSession(id) {
   D.active = id;
+  setTimeout(renderChatChips, 0);
   D.sessions.forEach((t) => t.el.classList.toggle("hidden", t.id !== id));
   $("#dockEmpty").classList.toggle("hidden", D.sessions.length > 0);
   renderDockTabs();
@@ -1254,6 +1395,7 @@ function closeSession(id) {
   if (D.sessions.length) focusSession(D.sessions[Math.max(0, i - 1)].id);
   else {
     D.active = null;
+    renderChatChips();
     $("#dockEmpty").classList.remove("hidden");
     renderDockTabs();
   }
@@ -1301,11 +1443,47 @@ function renderCtx() {
     ...D.ctx.map((c) => {
       const rm = h("button", { type: "button", title: "Remove", "aria-label": `Remove ${c.label}`, html: icon("x") });
       rm.addEventListener("click", () => ((D.ctx = D.ctx.filter((x) => x !== c)), renderCtx()));
-      return h("span", { class: "ctx-chip", title: c.label }, h("span", { html: icon(CTX_ICON[c.kind] || "file") }), h("span", {}, c.label), rm);
+      const lead = c.kind === "image" ? h("img", { class: "thumb", src: c.url, alt: "" }) : h("span", { html: icon(CTX_ICON[c.kind] || "file") });
+      return h("span", { class: `ctx-chip${c.kind === "image" ? " img" : ""}`, title: c.label }, lead, h("span", {}, c.label), rm);
     }),
   );
   updateComposerMeta();
 }
+
+// Screenshots: paste (Ctrl V) or drop them on the panel.
+const IMG_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+async function addImage(file) {
+  if (!IMG_TYPES.includes(file.type)) return toast("Only PNG, JPEG, GIF or WebP images", true);
+  if (file.size > 5 * 1024 * 1024) return toast("That image is over 5 MB", true);
+  if (D.ctx.filter((c) => c.kind === "image").length >= 5) return toast("Up to 5 images per message", true);
+  const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+  const name = file.name && file.name !== "image.png" ? file.name : "image.png";
+  D.ctx.push({ kind: "image", key: `i:${Date.now()}:${Math.random()}`, label: img ? `${name} ${img.naturalWidth}×${img.naturalHeight}` : name, url, media: file.type, data: String(url).split(",")[1] });
+  renderCtx();
+  composer.focus();
+}
+const imagesFrom = (dt) => [...(dt?.items || [])].filter((i) => i.kind === "file" && IMG_TYPES.includes(i.type)).map((i) => i.getAsFile()).filter(Boolean);
+$("#composer").addEventListener("paste", (e) => {
+  const files = imagesFrom(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  files.forEach(addImage);
+});
+const dockEl = $("#aidock");
+dockEl.addEventListener("dragover", (e) => {
+  if (![...(e.dataTransfer?.items || [])].some((i) => i.kind === "file")) return;
+  e.preventDefault();
+  dockEl.classList.add("dropping");
+});
+dockEl.addEventListener("dragleave", (e) => !dockEl.contains(e.relatedTarget) && dockEl.classList.remove("dropping"));
+dockEl.addEventListener("drop", (e) => {
+  dockEl.classList.remove("dropping");
+  const files = [...(e.dataTransfer?.files || [])].filter((f) => IMG_TYPES.includes(f.type));
+  if (!files.length) return;
+  e.preventDefault();
+  files.forEach(addImage);
+});
 
 const activeFileTab = () => S.tabs.find((t) => t.id === S.active && t.kind === "file");
 function attachCurrentFile() {
@@ -1414,6 +1592,7 @@ function menuLabel(it) {
 }
 function menuKeys(e) {
   if (!M.el) return false;
+  if (M.el.classList.contains("model-menu")) return e.key === "Escape" ? (e.preventDefault(), closeMenu(), true) : false;
   if (e.key === "ArrowDown") M.sel = Math.min(M.items.length - 1, M.sel + 1);
   else if (e.key === "ArrowUp") M.sel = Math.max(0, M.sel - 1);
   else if ((e.key === "Enter" || e.key === "Tab") && M.items[M.sel]) return e.preventDefault(), runMenu(M.items[M.sel]), true;
@@ -1630,9 +1809,20 @@ async function sendComposer() {
   if (!t) t = newSession("claude");
   if (!t) return;
   // A plain shell gets the text only: attachments are for AI assistants.
-  const msg = t.cli ? buildMessage(composer.value) : composer.value.trim();
+  const images = D.ctx.filter((c) => c.kind === "image");
+  let msg = t.cli ? buildMessage(composer.value) : composer.value.trim();
   if (!t.cli && D.ctx.length) toast("Attachments are sent to AI sessions only");
-  writeToSession(t, msg);
+  if (t.chat) t.sendText(msg, images);
+  else {
+    // Terminal AIs read images from disk: save each privately and pass its path.
+    if (t.cli && images.length) {
+      const paths = [];
+      for (const im of images) paths.push((await api("/api/upload", { media: im.media, data: im.data }).catch(() => ({}))).path);
+      const ok = paths.filter(Boolean);
+      if (ok.length) msg += `\n\nScreenshot${ok.length > 1 ? "s" : ""}: ${ok.map((p) => `"${p}"`).join(" ")}`;
+    }
+    writeToSession(t, msg);
+  }
   composer.value = "";
   D.ctx = [];
   renderCtx();
@@ -1660,7 +1850,7 @@ function sendToTerminal(text) {
   if (t) writeToSession(t, text);
 }
 
-$("#sendBtn").addEventListener("click", sendComposer);
+$("#sendBtn").addEventListener("click", () => (activeSession()?.chat && activeSession().busy && !composer.value.trim() ? activeSession().interrupt() : sendComposer()));
 composer.addEventListener("keydown", (e) => {
   if (M.el && menuKeys(e)) return;
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {

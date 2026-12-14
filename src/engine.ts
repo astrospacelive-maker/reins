@@ -177,8 +177,13 @@ export async function startEngine(workspace: string, log: (s: string) => void = 
     "--disable-telemetry",
   ];
   const child = spawn(node, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, VSCODE_CLI: "", ELECTRON_RUN_AS_NODE: "" } });
-  child.stdout?.on("data", (d: Buffer) => process.env.REINS_DEBUG && log(d.toString().trim()));
-  child.stderr?.on("data", (d: Buffer) => process.env.REINS_DEBUG && log(d.toString().trim()));
+  let tail = ""; // the engine's last words, shown if it fails to start
+  const keep = (d: Buffer) => {
+    tail = (tail + d.toString()).slice(-1500);
+    if (process.env.REINS_DEBUG) log(d.toString().trim());
+  };
+  child.stdout?.on("data", keep);
+  child.stderr?.on("data", keep);
   const stop = () => {
     if (!child.killed) child.kill();
   };
@@ -186,7 +191,11 @@ export async function startEngine(workspace: string, log: (s: string) => void = 
   // Wait until it answers.
   const t0 = Date.now();
   while (Date.now() - t0 < 60_000) {
-    if (child.exitCode !== null) throw new Error(`The engine exited with code ${child.exitCode}`);
+    if (child.exitCode !== null) {
+      await new Promise((r) => setTimeout(r, 200)); // let the last output arrive
+      const why = tail.trim().split(/\r?\n/).filter(Boolean).slice(-8).join("\n  ");
+      throw new Error(`The engine exited with code ${child.exitCode}${why ? `:\n  ${why}` : ""}`);
+    }
     try {
       const r = await fetch(`http://127.0.0.1:${port}${BASE_PATH}/`, { headers: { Cookie: `vscode-tkn=${token}` }, redirect: "manual", signal: AbortSignal.timeout(2000) });
       if (r.status < 500) {
