@@ -366,7 +366,8 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   const p2 = await freePort();
   const root = mkdtempSync(join(tmpdir(), "reins-eng-"));
   let running = null;
-  await startHttp({ port: p2, dir: root, engine: () => running });
+  let state = "starting";
+  await startHttp({ port: p2, dir: root, engine: () => running, engineState: () => state });
   const get = (path, headers = {}) => fetch(`http://127.0.0.1:${p2}${path}`, { headers, redirect: "manual" });
   const cookie = sec.sessionCookie(sec.createSession()).split(";")[0];
 
@@ -375,8 +376,18 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   const engDir = mkdtempSync(join(tmpdir(), "reins-engdir-"));
   mkdirSync(join(engDir, ...eng.WEBVIEW_PRE), { recursive: true });
   writeFileSync(join(engDir, ...eng.WEBVIEW_PRE, "index.html"), "<p>webview host</p>");
-  running = { port: fport, token, dir: engDir };
   const prof = await import("../dist/profile.js");
+  // While the engine starts, the studio address waits for it instead of dropping into the light studio.
+  prof.saveProfile({ name: "Test", role: "developer", onboarded: true });
+  for (const path of ["/", "/studio"]) {
+    const w = await get(path, { Cookie: cookie });
+    assert.equal(w.status, 200);
+    assert.match(await w.text(), /Reins Studio is starting[\s\S]*|http-equiv="refresh"/);
+  }
+  state = "failed";
+  assert.equal((await get("/studio", { Cookie: cookie })).headers.get("location"), "/lite", "no engine: the light studio");
+  state = "ready";
+  running = { port: fport, token, dir: engDir };
   prof.saveProfile({ onboarded: false });
   assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/welcome.html", "first visit: the intro");
   assert.equal((await get("/welcome.html")).headers.get("location"), "/login.html", "intro needs a session");
@@ -384,6 +395,9 @@ test("engine: proxy needs a session, injects the token server-side, hides our co
   prof.saveProfile({ name: "Test", role: "developer", onboarded: true });
   assert.equal((await get("/", { Cookie: cookie })).headers.get("location"), "/code/", "root opens the VS Code studio");
   assert.equal((await get("/lite", { Cookie: cookie })).status, 200, "light studio still available");
+  prof.saveProfile({ role: "marketer" });
+  assert.equal((await get("/studio", { Cookie: cookie })).headers.get("location"), "/code/", "every role reaches the same studio");
+  prof.saveProfile({ role: "developer" });
   const r = await get("/code/x?y=1", { Cookie: `${cookie}; other=1` });
   assert.equal(r.status, 200);
   assert.equal(await r.text(), "engine ok /code/x?y=1");
@@ -1159,7 +1173,7 @@ test("socials: hub join code, role rules for rooms, code review and decks, priva
   assert.ok(!(await call("/chat/dm/ivan_inv", { token: D })).body.some((m) => m.body === "Thanks for looking"));
 });
 
-test("socials: boosts and startup invites rank the leaderboard; invite codes stay with the founder", async () => {
+test("socials: boosts rank the leaderboard, founders fill their startup page, invite codes stay with the founder", async () => {
   const { startHub, joinCode } = await import("../dist/hub.js");
   const hub = await startHub({ port: 0, host: "127.0.0.1" });
   const call = async (path, { token, body, method } = {}) => {
@@ -1201,13 +1215,35 @@ test("socials: boosts and startup invites rank the leaderboard; invite codes sta
   assert.deepEqual((await call(`/startups/${beta.id}/invite`, { token: B })).body.joined.map((u) => u.handle).sort(), ["lb_ref_one", "lb_ref_two"]);
   assert.ok((await call("/notifications", { token: B })).body.some((n) => n.kind === "referral"));
 
-  // the leaderboard: score = boosts + 3 x referrals, so Beta (0 + 2x3) passes Alpha (2)
+  // the leaderboard counts boosts only: Alpha (2 boosts) stays above Beta (0 boosts, 2 invited people)
   const lb = (await call("/leaderboard", { token: V })).body;
-  assert.equal(lb.weight, 3);
   const rank = (id) => lb.startups.find((s) => s.id === id);
-  assert.equal(rank(beta.id).score, 6);
+  assert.equal(rank(beta.id).score, 0);
   assert.equal(rank(alpha.id).score, 2);
-  assert.ok(rank(beta.id).rank < rank(alpha.id).rank);
+  assert.ok(rank(alpha.id).rank < rank(beta.id).rank);
+  assert.equal((await call(`/startups/${alpha.id}`, { token: V })).body.rank, rank(alpha.id).rank);
+
+  // the startup page: links, key numbers, story and logo come from the founder
+  const logo = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\nlogo").toString("base64");
+  const pageBody = { id: alpha.id, name: "Alpha Lb", tagline: "First", website: "https://alpha.example", location: "Tashkent", founded: "2024",
+    links: [{ label: "Demo", value: "https://demo.alpha.example" }, { label: "", value: "" }], metrics: [{ label: "Monthly users", value: "12,000" }],
+    problem: "Slow books", solution: "Fast books", traction: "40 paying shops", logo };
+  assert.equal((await call("/startups", { token: V, body: pageBody })).status, 403, "only founders write startup pages");
+  assert.equal((await call("/startups", { token: B, body: pageBody })).status, 403, "and only their own");
+  assert.equal((await call("/startups", { token: A, body: { ...pageBody, links: [{ label: "Bad", value: "javascript:alert(1)" }] } })).status, 400);
+  assert.equal((await call("/startups", { token: A, body: { ...pageBody, founded: "soon" } })).status, 400);
+  assert.equal((await call("/startups", { token: A, body: { ...pageBody, logo: "data:text/html;base64,PHNjcmlwdD4=" } })).status, 400);
+  assert.equal((await call("/startups", { token: A, body: pageBody })).status, 200);
+  const full = (await call(`/startups/${alpha.id}`, { token: V })).body;
+  assert.deepEqual(full.links, [{ label: "Demo", value: "https://demo.alpha.example" }], "empty rows are dropped");
+  assert.deepEqual(full.metrics, [{ label: "Monthly users", value: "12,000" }]);
+  assert.equal(full.traction, "40 paying shops");
+  assert.equal(full.founded, "2024");
+  assert.equal(full.has_logo, true);
+  assert.ok(!("logo" in full) && !JSON.stringify((await call("/startups", { token: V })).body).includes("base64"), "the logo is served on its own, not inside lists");
+  const lr = await fetch(`${hub.url}/v1/startups/${alpha.id}/logo`, { headers: { Authorization: `Bearer ${V}` } });
+  assert.equal(lr.headers.get("content-type"), "image/png");
+  assert.equal(lr.headers.get("content-security-policy"), "sandbox");
   assert.ok(lb.startups.length <= 10 && lb.startups.every((s, i) => s.rank === i + 1 && (i === 0 || lb.startups[i - 1].score >= s.score)));
   assert.equal(rank(alpha.id).boosted, true, "the viewer sees their own boosts");
 

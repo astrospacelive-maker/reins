@@ -231,7 +231,7 @@
     if (e.data.reins !== "go" || typeof e.data.href !== "string" || e.data.href.charAt(0) !== "/" || e.data.href.charAt(1) === "/") return;
     var href = e.data.href;
     if (href === "/lite#profile") return openSheet("profile-edit");
-    if (href === "/" || href === "/lite" || href.indexOf("/code") === 0) return closeSheet();
+    if (href === "/" || href === "/lite" || href === "/studio" || href.indexOf("/code") === 0) return closeSheet();
     location.assign(href);
   });
 

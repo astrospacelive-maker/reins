@@ -66,7 +66,18 @@ export interface ServeOptions {
   dir: string;
   /** The VS Code engine, once it is running (see engine.ts). */
   engine?: () => { port: number; token: string; dir?: string } | null;
+  /** "starting" while the engine launches, so the studio address waits for it instead of falling back to /lite. */
+  engineState?: () => "off" | "starting" | "ready" | "failed";
 }
+
+/** Shown at / while the VS Code engine starts; reloads itself until the studio is there. */
+const STARTING_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="2">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reins Studio</title><link rel="icon" href="/brand/favicon.png">
+<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#16171a;color:#e8e8ea;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme:light){body{background:#f3f3f5;color:#1c1c1f}}main{display:grid;justify-items:center;gap:14px;text-align:center}
+img{width:56px;height:56px;border-radius:16px}i{width:22px;height:22px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;opacity:.6;animation:s .8s linear infinite}
+@keyframes s{to{transform:rotate(1turn)}}p{margin:0;opacity:.65;font-size:13px}</style></head>
+<body><main><img src="/brand/icon-192.png" alt=""><b>Reins Studio is starting</b><i></i><p>This takes a few seconds. The page opens by itself.</p></main></body></html>`;
 
 /**
  * Webviews load from the other loopback name (localhost <-> 127.0.0.1): another origin, so they
@@ -444,7 +455,7 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
         res.writeHead(302, { Location: "/login.html" });
         return res.end();
       }
-      if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/lite") {
+      if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/lite" || url.pathname === "/studio") {
         if (!sessionOf(req)) {
           res.writeHead(302, { Location: "/login.html" });
           return res.end();
@@ -461,8 +472,18 @@ export function startHttp(opts: ServeOptions): Promise<{ url: string }> {
           return res.end();
         }
         // The full VS Code studio is the default once its engine runs; /lite keeps the light one.
-        if (url.pathname === "/" && opts.engine?.()) {
+        // /studio is "the studio this Reins runs", for every role: links in Socials use it.
+        const studio = url.pathname === "/" || url.pathname === "/studio";
+        if (studio && opts.engine?.()) {
           res.writeHead(302, { Location: `${BASE_PATH}/` });
+          return res.end();
+        }
+        if (studio && opts.engineState?.() === "starting") {
+          res.writeHead(200, { "Content-Type": MIME[".html"], "Cache-Control": "no-store" });
+          return res.end(STARTING_PAGE);
+        }
+        if (url.pathname === "/studio") {
+          res.writeHead(302, { Location: "/lite" });
           return res.end();
         }
         if (url.pathname === "/lite") return serveStatic(req, res, "/index.html") || undefined;

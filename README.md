@@ -88,10 +88,11 @@ A place for founders, developers, marketers and investors, inside Reins (the **R
   Marketing, Investors, News), **direct messages**, follow and unfollow, people search, notifications.
 - **Startups**: stage, industry, what you are raising, who you are looking for. Developers and marketers can
   **ask to join**; founders post updates about them.
-- **Leaderboard** at the top of Home: places 1, 2 and 3 stand on a podium, 4 to 10 follow. A startup's score is
-  its **boosts** (one per person, never your own) plus 3 for everyone who joined the hub with the founder's
-  **invite code**. The invite code also lets new people in without the hub's join code; only the founder sees it
-  and can replace it.
+- **Leaderboard** at the top of Home: the startups with the most **boosts** (one per person, never your own);
+  places 1, 2 and 3 stand on a podium, 4 to 10 follow.
+- **Startup pages**: open a startup to see its dashboard. The founder fills it in: logo, website and other links,
+  up to six key numbers, and the story (about, problem, solution, market, business model, traction). Founders can
+  also send an **invite code** that lets new people into the hub without its join code.
 - **Team rooms** (closed, founders create them): chat, meetings, and **shared code**. Developers propose a change,
   others review it line by line, and someone other than the author merges it. Files come from your project and
   can be applied back to it. Marketers see the room's chat only; investors are never added to rooms.

@@ -83,6 +83,10 @@ export function socialDb(file = process.env.REINS_SOCIAL_DB || join(HOME, "socia
     "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE startups ADD COLUMN looking TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN ref_startup TEXT NOT NULL DEFAULT ''",
+    // The startup's own page: everything here is written by its founder.
+    ...["links", "metrics"].map((c) => `ALTER TABLE startups ADD COLUMN ${c} TEXT NOT NULL DEFAULT '[]'`),
+    ...["problem", "solution", "market", "model", "traction", "location", "founded", "logo"].map((c) => `ALTER TABLE startups ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`),
+    "ALTER TABLE startups ADD COLUMN updated INTEGER NOT NULL DEFAULT 0",
   ]) {
     try {
       db.exec(sql);
@@ -190,8 +194,20 @@ const newInvite = () => [...randomBytes(12)].map((n) => INVITE_ALPHABET[n % INVI
 const STATS = `(SELECT COUNT(*) FROM boosts b WHERE b.startup_id = s.id) AS boosts,
   (SELECT COUNT(*) FROM users r WHERE r.ref_startup = s.id) AS referrals,
   EXISTS(SELECT 1 FROM boosts b WHERE b.startup_id = s.id AND b.user_id = ?) AS boosted`;
-export const REFERRAL_WEIGHT = 3;
-const withScore = (st: Record<string, unknown>): Record<string, unknown> & { score: number } => ({ ...st, boosted: !!st.boosted, score: Number(st.boosts) + REFERRAL_WEIGHT * Number(st.referrals) });
+/** A startup as others see it: the logo is served on its own, JSON columns are parsed. Ranked by boosts only. */
+const pubSt = (st: Record<string, unknown>): Record<string, unknown> & { score: number } => {
+  const { logo, ...rest } = st;
+  const json = (v: unknown) => {
+    try {
+      return JSON.parse(String(v || "[]")) as unknown[];
+    } catch {
+      return [];
+    }
+  };
+  return { ...rest, has_logo: !!logo, links: json(st.links), metrics: json(st.metrics), boosted: !!st.boosted, score: Number(st.boosts ?? 0) };
+};
+const withScore = pubSt;
+const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /** On your own computer only: a new key for an account that already exists here (the old key stops working). */
 export function reissueLocal(handle: string): string | null {
@@ -259,7 +275,7 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
   if (p === "/overview" && m === "GET") {
     const t = now();
     return ok({
-      startups: all("SELECT * FROM startups WHERE owner = ? ORDER BY created DESC", u.id),
+      startups: all<Record<string, unknown>>("SELECT * FROM startups WHERE owner = ? ORDER BY created DESC", u.id).map(pubSt),
       rooms: all("SELECT r.id, r.name, r.topic FROM rooms r JOIN room_members mm ON mm.room_id = r.id AND mm.user_id = ? ORDER BY r.created DESC LIMIT 12", u.id),
       events: all(
         `SELECT DISTINCT e.id, e.title, e.start, e.end, e.kind FROM events e LEFT JOIN invites i ON i.event_id = e.id AND i.user_id = ?
@@ -294,7 +310,7 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
       followers: one<{ n: number }>("SELECT COUNT(*) n FROM follows WHERE followee = ?", wid)!.n,
       following: one<{ n: number }>("SELECT COUNT(*) n FROM follows WHERE follower = ?", wid)!.n,
       followed: !!one("SELECT 1 FROM follows WHERE follower = ? AND followee = ?", u.id, wid),
-      startups: all("SELECT * FROM startups WHERE owner = ? ORDER BY created DESC", wid),
+      startups: all<Record<string, unknown>>("SELECT * FROM startups WHERE owner = ? ORDER BY created DESC", wid).map(pubSt),
       posts: feed(u, { author: wid }),
     });
   }
@@ -359,12 +375,12 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
   }
   if (p === "/leaderboard" && m === "GET") {
     const rows = all<Record<string, unknown>>(
-      `SELECT s.id, s.name, s.tagline, s.stage, s.industry, s.created, s.owner, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS}
+      `SELECT s.id, s.name, s.tagline, s.stage, s.industry, s.created, s.owner, s.updated, s.logo != '' AS logo, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS}
        FROM startups s JOIN users u ON u.id = s.owner`,
       u.id,
     ).map(withScore);
-    rows.sort((a, b) => b.score - a.score || Number(b.boosts) - Number(a.boosts) || Number(a.created) - Number(b.created));
-    return ok({ weight: REFERRAL_WEIGHT, startups: rows.slice(0, 10).map((r, i) => ({ ...r, rank: i + 1, mine: r.owner === u.id })) });
+    rows.sort((a, b) => b.score - a.score || Number(a.created) - Number(b.created));
+    return ok({ startups: rows.slice(0, 10).map((r, i) => ({ ...r, rank: i + 1, mine: r.owner === u.id })) });
   }
   if (p === "/startups" && m === "POST") {
     if (u.role !== "founder") fail(403, "Only founders add startups");
@@ -374,9 +390,25 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
     const existing = b.id ? one<{ owner: string }>("SELECT owner FROM startups WHERE id = ?", sid) : undefined;
     if (b.id && existing?.owner !== u.id) fail(403, "Not your startup");
     const vals = [str(b.name, 80, "name", 2), str(b.tagline, 160, "tagline"), stage, str(b.industry, 60, "industry"), url(b.website), str(b.description, 5000, "description"), str(b.raising, 80, "raising"), Math.max(1, Math.min(10000, Number(b.teamSize) || 1)), list(b.looking, 8, 40).join(", ")];
+    const pairs = (v: unknown, max: number, a: string, b: string, check: (x: string) => string) =>
+      (Array.isArray(v) ? v : []).slice(0, max).map((r) => {
+        const o = (r ?? {}) as Record<string, unknown>;
+        return { label: str(o.label, 40, a), value: check(str(o.value, 300, b)) };
+      }).filter((r) => r.value);
+    const links = pairs(b.links, 8, "link name", "link", (x) => url(x));
+    const metrics = pairs(b.metrics, 6, "number name", "number", (x) => (x.length > 40 ? fail(400, "A number is too long (max 40)") : x)).map((r) => (r.label ? r : fail(400, "Give each number a name")));
+    const page = [JSON.stringify(links), JSON.stringify(metrics), str(b.problem, 3000, "problem"), str(b.solution, 3000, "solution"), str(b.market, 3000, "market"), str(b.model, 3000, "business model"),
+      str(b.traction, 3000, "traction"), str(b.location, 80, "location"), str(b.founded, 4, "year founded")];
+    if (page[8] && !/^(19|20)\d\d$/.test(String(page[8]))) fail(400, "Year founded: four digits, like 2024");
     if (existing) run("UPDATE startups SET name=?, tagline=?, stage=?, industry=?, website=?, description=?, raising=?, team_size=?, looking=? WHERE id=?", ...vals, sid);
     else run("INSERT INTO startups (id, owner, name, tagline, stage, industry, website, description, raising, team_size, looking, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", sid, u.id, ...vals, now());
-    return ok(one("SELECT * FROM startups WHERE id = ?", sid));
+    run("UPDATE startups SET links=?, metrics=?, problem=?, solution=?, market=?, model=?, traction=?, location=?, founded=?, updated=? WHERE id=?", ...page, now(), sid);
+    if ("logo" in b) {
+      const logo = str(b.logo, 420_000, "logo");
+      if (logo && !LOGO_RE.test(logo)) fail(400, "The logo must be a PNG, JPEG or WebP image");
+      run("UPDATE startups SET logo = ? WHERE id = ?", logo, sid);
+    }
+    return ok(pubSt(one<Record<string, unknown>>("SELECT * FROM startups WHERE id = ?", sid)!));
   }
   if ((x = p.match(/^\/startups\/([\w-]{36})$/))) {
     const st = one<Record<string, unknown>>(`SELECT s.*, u.handle, u.name AS founder, u.color, u.avatar != '' AS has_avatar, ${STATS} FROM startups s JOIN users u ON u.id = s.owner WHERE s.id = ?`, u.id, x[1]) ?? fail(404, "Startup not found");
@@ -385,7 +417,14 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
       run("DELETE FROM startups WHERE id = ?", x[1]);
       return ok({ deleted: true });
     }
-    return ok({ ...withScore(st!), posts: feed(u, { startup: x[1] }), mine: st!.owner === u.id });
+    const rank = 1 + one<{ n: number }>("SELECT COUNT(*) n FROM startups o WHERE (SELECT COUNT(*) FROM boosts b WHERE b.startup_id = o.id) > ?", Number(st!.boosts))!.n;
+    const total = one<{ n: number }>("SELECT COUNT(*) n FROM startups")!.n;
+    return ok({ ...withScore(st!), rank, total, posts: feed(u, { startup: x[1] }), mine: st!.owner === u.id });
+  }
+  if ((x = p.match(/^\/startups\/([\w-]{36})\/logo$/)) && m === "GET") {
+    const a = String(one<{ logo: string }>("SELECT logo FROM startups WHERE id = ?", x[1])?.logo ?? "");
+    const mm = a.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/) ?? fail(404, "No logo");
+    return { body: null, raw: Buffer.from(mm![2], "base64"), type: mm![1] };
   }
   if ((x = p.match(/^\/startups\/([\w-]{36})\/boost$/)) && m === "POST") {
     const st = one<{ owner: string; name: string }>("SELECT owner, name FROM startups WHERE id = ?", x[1]) ?? fail(404, "Startup not found");
@@ -676,7 +715,7 @@ function route(m: string, p: string, b: Record<string, unknown>, q: URLSearchPar
     const t = `%${str(q.get("q"), 100, "search", 1)}%`;
     return ok({
       people: all<Record<string, unknown>>("SELECT u.*, EXISTS(SELECT 1 FROM follows f WHERE f.follower = ? AND f.followee = u.id) AS followed FROM users u WHERE u.name LIKE ? OR u.handle LIKE ? OR u.headline LIKE ? LIMIT 8", u.id, t, t, t).map(pub),
-      startups: all("SELECT * FROM startups WHERE name LIKE ? OR tagline LIKE ? LIMIT 8", t, t),
+      startups: all<Record<string, unknown>>("SELECT * FROM startups WHERE name LIKE ? OR tagline LIKE ? LIMIT 8", t, t).map(pubSt),
       posts: feed(u, { q: t }).slice(0, 10),
     });
   }

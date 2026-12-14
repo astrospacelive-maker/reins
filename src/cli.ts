@@ -68,15 +68,18 @@ async function main(): Promise<void> {
       const dir = resolve(flag("dir", process.cwd())!);
       // The full studio runs on the open-source VS Code engine; --lite keeps only the light studio.
       let engine: { port: number; token: string; dir: string } | null = null;
-      const { url } = await startHttp({ port, dir, engine: () => engine });
+      let engineState: "off" | "starting" | "ready" | "failed" = process.argv.includes("--lite") ? "off" : "starting";
+      const { url } = await startHttp({ port, dir, engine: () => engine, engineState: () => engineState });
       console.log(`Reins: ${url}   (workspace: ${dir})`);
       console.log(`MCP endpoint: ${url}/mcp   (Bearer token: reins token)`);
       if (!process.argv.includes("--lite")) {
         const { startEngine } = await import("./engine.js");
         try {
           engine = await startEngine(dir, (s) => console.log(s), url);
+          engineState = "ready";
           console.log(`Reins Studio (VS Code engine): ${url}/code/`);
         } catch (e) {
+          engineState = "failed";
           console.error(`Reins Studio engine could not start: ${(e as Error).message}\nThe light studio is still available at ${url}/lite`);
         }
       }

@@ -172,7 +172,23 @@
     }, true);
     addEventListener("keydown", (e) => e.key === "Escape" && !document.querySelector(".sc-modal") && parent.postMessage({ reins: "close" }, location.origin));
   }
-  const studioHref = () => (S.me && (S.me.role === "marketer" || S.me.role === "investor") ? "/lite" : "/");
+  // The studio this Reins runs (VS Code or light), the same for every role.
+  const studioHref = () => "/studio";
+  /** Edits the profile without leaving Socials: the profile page in a sheet (inside VS Code, the studio's own sheet). */
+  function editProfile() {
+    if (EMBED) return leave("/lite#profile");
+    const theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const frame = h("iframe", { class: "sc-sheet-frame", src: `/lite?embed=profile-edit&theme=${theme}`, title: "Edit profile" });
+    const close = modal("Edit profile", frame, [], true);
+    const back = frame.closest(".sc-modal-back");
+    back.querySelector(".sc-modal").classList.add("sheet");
+    const onMsg = (e) => {
+      if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data || typeof e.data !== "object") return;
+      if (e.data.reins === "close" || (e.data.reins === "go" && /^\/(lite|studio)?(#.*)?$/.test(String(e.data.href)))) close();
+    };
+    addEventListener("message", onMsg);
+    new MutationObserver((_, o) => !back.isConnected && (o.disconnect(), removeEventListener("message", onMsg), start())).observe(document.body, { childList: true });
+  }
   const stopPolls = () => {
     S.polls.forEach(clearInterval);
     S.polls = [];
@@ -347,7 +363,7 @@
     }
   }
   // ---------------------------------------------------------------- leaderboard
-  // Places 1-3 stand on the podium; score = boosts + weight x people who joined through the startup's invite.
+  // Places 1-3 stand on the podium, ranked by boosts only.
   const mineSt = (s) => s.mine || s.owner === S.me?.id;
   function boostBtn(s, onchange, big = false) {
     const b = h("button", { type: "button", class: `sc-boost${big ? " big" : ""}` });
@@ -381,7 +397,7 @@
     return b;
   }
   const rankBadge = (n) => h("span", { class: `sc-rank r${n}`, "aria-label": `Place ${n}` }, h("b", {}, String(n)));
-  const lbStats = (s) => h("span", { class: "sc-lb-stats", title: "People who joined through their invite" }, icon("users", 13), `${s.referrals} joined`);
+
   async function leaderboard(box) {
     box.replaceChildren(h("div", { class: "sc-lb-hero loading" }));
     let data;
@@ -397,25 +413,25 @@
     const podiumCard = (s, n) => s
       ? h("a", { class: `sc-pod p${n}`, href: `#/startup/${s.id}` },
         rankBadge(n),
-        h("span", { class: "sc-st-logo", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
+        stLogo(s),
         h("b", { class: "ell" }, s.name),
         h("span", { class: "sc-pod-tag ell" }, s.tagline || s.industry || STAGE_LABEL[s.stage] || "Startup"),
-        h("div", { class: "sc-pod-foot" }, lbStats(s), boostBtn(s, again)))
-      : h("div", { class: `sc-pod p${n} open` }, rankBadge(n), h("b", {}, "Open spot"), h("span", { class: "sc-pod-tag" }, "Boosts and invites put a startup here"));
+        h("div", { class: "sc-pod-foot" }, boostBtn(s, again)))
+      : h("div", { class: `sc-pod p${n} open` }, rankBadge(n), h("b", {}, "Open spot"), h("span", { class: "sc-pod-tag" }, "Boost the startups you like"));
     const rest = top.slice(3);
     box.replaceChildren(
       h("div", { class: "sc-lb-hero" },
         h("div", { class: "sc-lb-head" },
           h("div", {}, h("span", { class: "sc-lb-eyebrow" }, icon("trophy", 14), "Leaderboard"), h("h2", {}, "Top startups"),
-            h("p", {}, `Ranked by boosts and by people who joined through their invite (each one counts as ${data.weight} boosts).`)),
+            h("p", {}, "The startups people boosted most. Open one to see its page.")),
           founder && mine ? btn("Invite people", () => inviteModal(mine), "glass", "users") : null,
           founder && !mine ? h("a", { class: "sc-btn glass", href: "#/startups/new" }, icon("plus", 16), "Add your startup") : null),
         h("div", { class: "sc-podium" }, podiumCard(top[1], 2), podiumCard(top[0], 1), podiumCard(top[2], 3))),
       rest.length ? h("ol", { class: "sc-lb-rest", start: "4" }, rest.map((s) =>
         h("li", {}, h("a", { href: `#/startup/${s.id}` }, h("span", { class: "sc-rank-n" }, String(s.rank)),
-          h("span", { class: "sc-st-logo sm", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
+          stLogo(s, "sm"),
           h("span", { class: "grow" }, h("b", { class: "ell" }, s.name), h("span", { class: "sc-muted ell small" }, s.tagline || s.industry || "")),
-          lbStats(s), boostBtn(s, again))))) : null);
+          boostBtn(s, again))))) : null);
   }
   async function inviteModal(s) {
     let r;
@@ -440,7 +456,7 @@
       : h("p", { class: "sc-muted small" }, "Nobody has joined with this code yet.");
     const close = modal(`Invite people to ${s.name}`, h("div", { class: "sc-form" },
       hub
-        ? h("p", { class: "sc-muted" }, `Everyone who joins this hub with the code below counts for ${s.name} on the leaderboard. They also get in without the hub's join code.`)
+        ? h("p", { class: "sc-muted" }, "People you send this code to can join the hub without its join code. You see here who came through it.")
         : h("p", { class: "sc-warn" }, "You are on the hub on this computer, so nobody else can join it. Run reins hub to open Reins Socials to other people, then invite them."),
       h("div", { class: "sc-invite" }, h("span", { class: "sc-muted small" }, "Invite code"), codeBox,
         h("button", { type: "button", class: "sc-icon", "aria-label": "Copy invite code", onclick: () => copy(codeBox.textContent, "Code") }, icon("copy", 17))),
@@ -1132,36 +1148,147 @@
     body(h("div", { class: "sc-pane" }, q, grid));
     load();
   }
+  // A startup's logo: the founder's own picture, or its initials.
+  function stLogo(s, cls = "") {
+    const box = h("span", { class: `sc-st-logo${cls ? ` ${cls}` : ""}${s.has_logo ? " pic" : ""}`, style: `--av:${s.color || "#7c83f2"}`, "aria-hidden": "true" });
+    if (s.has_logo) box.append(h("img", { src: `/api/social/startups/${s.id}/logo?v=${s.updated || 0}`, alt: "", loading: "lazy", onerror: (e) => (box.classList.remove("pic"), e.target.replaceWith(initials(s.name))) }));
+    else box.textContent = initials(s.name);
+    return box;
+  }
+  const hostOf = (u) => {
+    try {
+      return new URL(u).host.replace(/^www\./, "");
+    } catch {
+      return u;
+    }
+  };
   function startupCard(s) {
     return h("a", { class: "sc-card sc-stcard", href: `#/startup/${s.id}` },
-      h("div", { class: "sc-st-top" }, h("span", { class: "sc-st-logo", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)), h("div", {}, h("b", {}, s.name), h("span", { class: "sc-muted" }, s.industry || "Startup"))),
+      h("div", { class: "sc-st-top" }, stLogo(s), h("div", {}, h("b", {}, s.name), h("span", { class: "sc-muted" }, [s.industry || "Startup", s.location].filter(Boolean).join(" · ")))),
       h("p", {}, s.tagline || "No tagline yet"),
       h("div", { class: "sc-chips" }, h("span", { class: "sc-chip stage" }, STAGE_LABEL[s.stage] || s.stage), s.raising ? h("span", { class: "sc-chip" }, `Raising ${s.raising}`) : null,
         s.looking ? h("span", { class: "sc-chip hiring" }, `Looking for ${s.looking}`) : null),
       h("div", { class: "sc-meta" }, av(s, 20), h("span", { class: "grow" }, s.founder), boostBtn(s)));
   }
+
+  /** Crops an image to a centred square logo (WebP keeps transparency; JPEG gets a white background). */
+  function logoImage(file, size = 256) {
+    return new Promise((resolve, reject) => {
+      if (!/^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(file.type)) return reject(new Error("Pick a PNG, JPEG, WebP or SVG image"));
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = c.height = size;
+        const g = c.getContext("2d");
+        const side = Math.min(img.width, img.height) || size;
+        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        URL.revokeObjectURL(img.src);
+        let out = c.toDataURL("image/webp", 0.9);
+        if (!out.startsWith("data:image/webp")) {
+          g.globalCompositeOperation = "destination-over";
+          g.fillStyle = "#fff";
+          g.fillRect(0, 0, size, size);
+          out = c.toDataURL("image/jpeg", 0.9);
+        }
+        resolve(out);
+      };
+      img.onerror = () => reject(new Error("That image could not be read"));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  /** Rows of two inputs (name + value) that the founder can add and remove. */
+  function pairRows(items, max, labelPh, valuePh, addText, listId) {
+    const wrap = h("div", { class: "sc-pairs" });
+    const rows = h("div", { class: "sc-pairs-rows" });
+    const add = h("button", { type: "button", class: "sc-btn ghost sm" }, icon("plus", 14), addText);
+    const row = (it = {}) => {
+      const r = h("div", { class: "sc-pair" },
+        input({ maxlength: "40", value: it.label || "", placeholder: labelPh, "aria-label": "Name", list: listId || null }),
+        input({ maxlength: "300", value: it.value || "", placeholder: valuePh, "aria-label": "Value" }),
+        h("button", { type: "button", class: "sc-icon", "aria-label": "Remove", onclick: () => (r.remove(), sync()) }, icon("x", 15)));
+      rows.append(r);
+      sync();
+    };
+    const sync = () => (add.hidden = rows.children.length >= max);
+    add.addEventListener("click", () => row());
+    (items.length ? items : [{}]).forEach(row);
+    wrap.append(rows, add);
+    wrap.value = () => [...rows.children].map((r) => {
+      const [a, b] = r.querySelectorAll("input");
+      return { label: a.value.trim(), value: b.value.trim() };
+    }).filter((x) => x.label || x.value);
+    return wrap;
+  }
+
   function startupEditor(s = {}) {
     const f = {
       name: input({ maxlength: "80", value: s.name || "", placeholder: "Acme" }),
       tagline: input({ maxlength: "160", value: s.tagline || "", placeholder: "One line: what it does and for whom" }),
       stage: select(Object.entries(STAGE_LABEL), s.stage || "idea"),
       industry: input({ maxlength: "60", value: s.industry || "", placeholder: "Fintech" }),
-      website: input({ maxlength: "300", value: s.website || "", placeholder: "https://acme.com" }),
-      raising: input({ maxlength: "80", value: s.raising || "", placeholder: "$500k pre-seed" }),
       teamSize: input({ type: "number", min: "1", max: "10000", value: s.team_size || 1 }),
+      location: input({ maxlength: "80", value: s.location || "", placeholder: "Tashkent, Uzbekistan" }),
+      founded: input({ maxlength: "4", inputmode: "numeric", value: s.founded || "", placeholder: String(new Date().getFullYear()) }),
+      raising: input({ maxlength: "80", value: s.raising || "", placeholder: "$500k pre-seed" }),
+      website: input({ maxlength: "300", value: s.website || "", placeholder: "https://acme.com" }),
       looking: input({ maxlength: "300", value: s.looking || "", placeholder: "backend developer, designer" }),
-      description: area({ rows: 6, maxlength: "5000", value: s.description || "", placeholder: "Problem, solution, traction, team" }),
+      description: area({ rows: 4, maxlength: "5000", value: s.description || "", placeholder: "What you build, for whom, and why now" }),
+      problem: area({ rows: 3, maxlength: "3000", value: s.problem || "", placeholder: "The pain your customers have today" }),
+      solution: area({ rows: 3, maxlength: "3000", value: s.solution || "", placeholder: "How your product solves it" }),
+      market: area({ rows: 3, maxlength: "3000", value: s.market || "", placeholder: "Who buys, how many of them, how big the market is" }),
+      model: area({ rows: 3, maxlength: "3000", value: s.model || "", placeholder: "How you make money: pricing, plans, margins" }),
+      traction: area({ rows: 3, maxlength: "3000", value: s.traction || "", placeholder: "Users, revenue, growth, pilots, partners" }),
     };
+    const links = pairRows(s.links || [], 8, "Demo", "https://", "Add a link", "sc-link-names");
+    const metrics = pairRows(s.metrics || [], 6, "Monthly users", "12,000", "Add a number");
+    let logo = null; // null: unchanged, "": removed, data URL: new
+    const preview = h("div", { class: "sc-logo-edit" });
+    const paintLogo = () => {
+      const pic = logo ?? (s.has_logo ? "keep" : "");
+      preview.replaceChildren(pic && pic !== "keep" ? h("span", { class: "sc-st-logo big pic" }, h("img", { src: pic, alt: "" })) : pic === "keep" ? stLogo(s, "big") : h("span", { class: "sc-st-logo big", style: `--av:${s.color || S.me.color || "#7c83f2"}` }, initials(f.name.value || s.name)),
+        h("div", { class: "sc-logo-btns" },
+          h("label", { class: "sc-btn ghost sm" }, icon("upload", 14), pic ? "Change logo" : "Upload logo",
+            h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", hidden: true, onchange: async (e) => {
+              const file = e.target.files[0];
+              if (!file) return;
+              try {
+                logo = await logoImage(file);
+                paintLogo();
+              } catch (er) {
+                err.textContent = er.message;
+              }
+            } })),
+          pic ? h("button", { type: "button", class: "sc-btn ghost sm", onclick: () => ((logo = ""), paintLogo()) }, "Remove") : null,
+          h("small", { class: "sc-muted" }, "Square works best. PNG, JPEG, WebP or SVG.")));
+    };
+    paintLogo();
+    f.name.addEventListener("input", () => logo === null && !s.has_logo && paintLogo());
     const err = h("div", { class: "sc-err", role: "alert" });
+    const sec = (title, hint, ...kids) => h("section", { class: "sc-edit-sec" }, h("h3", {}, title), hint ? h("p", { class: "sc-muted small" }, hint) : null, kids);
     const close = modal(s.id ? `Edit ${s.name}` : "Add your startup", h("div", { class: "sc-form" },
-      field("Name", f.name), field("Tagline", f.tagline),
-      h("div", { class: "sc-row3" }, field("Stage", f.stage), field("Industry", f.industry), field("Team size", f.teamSize)),
-      h("div", { class: "sc-row2" }, field("Website", f.website), field("Raising", f.raising)),
-      field("Looking for", f.looking, "Developers and marketers can ask to join."), field("About", f.description), err), [
+      h("datalist", { id: "sc-link-names" }, ["Demo", "App Store", "Google Play", "Docs", "Pitch video", "GitHub", "LinkedIn", "X", "Telegram", "Instagram", "Product Hunt"].map((v) => h("option", { value: v }))),
+      sec("Basics", null, preview, field("Name", f.name), field("Tagline", f.tagline),
+        h("div", { class: "sc-row3" }, field("Stage", f.stage), field("Industry", f.industry), field("Team size", f.teamSize)),
+        h("div", { class: "sc-row3" }, field("Location", f.location), field("Founded", f.founded), field("Raising", f.raising)),
+        field("Looking for", f.looking, "Developers and marketers can ask to join.")),
+      sec("Website and links", "Your main site, a demo, app stores, docs, socials. Visitors open them from your page.",
+        field("Website", f.website), links),
+      sec("Key numbers", "Up to six numbers you want people to see first, like users, revenue or growth.", metrics),
+      sec("The story", "Short and concrete reads best. Leave out what you do not want to share yet.",
+        field("About", f.description), field("Problem", f.problem), field("Solution", f.solution), field("Market", f.market), field("Business model", f.model), field("Traction", f.traction)),
+      err), [
       btn("Cancel", () => close(), "ghost"),
-      btn(s.id ? "Save" : "Add startup", async () => {
+      btn(s.id ? "Save page" : "Add startup", async () => {
+        err.textContent = "";
         try {
-          const out = await api("/startups", { ...(s.id ? { id: s.id } : {}), ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])) });
+          const out = await api("/startups", {
+            ...(s.id ? { id: s.id } : {}),
+            ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])),
+            links: links.value(),
+            metrics: metrics.value(),
+            ...(logo !== null ? { logo } : {}),
+          });
           close();
           toast("Saved");
           renderInfo();
@@ -1173,6 +1300,8 @@
       }, "primary", "check"),
     ], true);
   }
+
+  // The startup's page: a dashboard the founder fills in, for anyone on the hub to read.
   async function startupView(id) {
     if (id === "new") {
       location.replace("#/startups");
@@ -1184,22 +1313,49 @@
     } catch (e) {
       return body(empty("startups", "Startup not found", e.message));
     }
-    head(s.name, s.tagline || null,
-      boostBtn(s, null, true),
+    head(s.name, null,
       s.mine ? btn("Invite people", () => inviteModal(s), "ghost", "users") : null,
-      s.mine ? btn("Edit", () => startupEditor(s), "ghost", "edit") : null,
-      s.mine ? btn("Share an update", () => composer("showcase", s.id), "primary", "plus") : null,
-      !s.mine && S.me.role !== "investor" ? btn("Ask to join", () => askToJoin(s), "primary", "users") : null,
-      !s.mine ? btn("Message founder", () => (location.hash = `#/dm/${s.handle}`), "ghost", "dm") : null);
-    const stat = (k, v) => v ? h("div", { class: "sc-stat" }, h("span", {}, k), h("b", {}, v)) : null;
-    body(h("div", { class: "sc-pane" },
-      h("section", { class: "sc-card sc-sthero" },
-        h("span", { class: "sc-st-logo big", style: `--av:${s.color || "#7c83f2"}` }, initials(s.name)),
-        h("div", { class: "sc-stats" }, stat("Boosts", String(s.boosts)), stat("Joined by invite", String(s.referrals)), stat("Stage", STAGE_LABEL[s.stage]), stat("Industry", s.industry), stat("Team", s.team_size ? `${s.team_size}` : ""), stat("Raising", s.raising),
-          s.website ? h("div", { class: "sc-stat" }, h("span", {}, "Website"), h("a", { href: s.website, target: "_blank", rel: "noopener noreferrer" }, s.website.replace(/^https?:\/\//, ""))) : null),
-        s.looking ? h("div", { class: "sc-chips" }, h("span", { class: "sc-muted small" }, "Looking for"), s.looking.split(",").map((x) => h("span", { class: "sc-chip hiring" }, x.trim()))) : null,
-        s.description ? rich(s.description) : null,
-        h("a", { class: "sc-founder", href: `#/people/${s.handle}` }, av(s, 32), h("div", {}, h("b", {}, s.founder), h("span", { class: "sc-muted" }, "Founder")))),
+      s.mine ? btn("Share an update", () => composer("showcase", s.id), "ghost", "plus") : null,
+      s.mine ? btn("Edit page", () => startupEditor(s), "primary", "edit") : null,
+      !s.mine ? btn("Message founder", () => (location.hash = `#/dm/${s.handle}`), "ghost", "dm") : null,
+      !s.mine && S.me.role !== "investor" ? btn("Ask to join", () => askToJoin(s), "primary", "users") : null);
+    const ext = (href, label, cls) => h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer" }, icon("link", 15), h("span", {}, label));
+    const chip = (ic, text) => (text ? h("span", { class: "sc-dash-chip" }, icon(ic, 14), text) : null);
+    const kpi = (label, value, note) => h("div", { class: "sc-kpi" }, h("span", {}, label), h("b", {}, value), note ? h("small", {}, note) : null);
+    const story = [["About", s.description, "wide"], ["Problem", s.problem], ["Solution", s.solution], ["Market", s.market], ["Business model", s.model], ["Traction", s.traction]].filter(([, t]) => t && t.trim());
+    const checks = [["Logo", s.has_logo], ["Tagline", s.tagline], ["Website", s.website], ["Links", s.links.length], ["Key numbers", s.metrics.length], ["About", s.description], ["Problem", s.problem], ["Solution", s.solution], ["Traction", s.traction]];
+    const done = checks.filter(([, v]) => v).length;
+    const pct = Math.round((done / checks.length) * 100);
+    body(h("div", { class: "sc-pane sc-dash" },
+      h("section", { class: "sc-card sc-dash-hero" },
+        stLogo(s, "xl"),
+        h("div", { class: "sc-dash-id" },
+          h("h2", {}, s.name),
+          s.tagline ? h("p", {}, s.tagline) : null,
+          h("div", { class: "sc-dash-chips" }, h("span", { class: "sc-chip stage" }, STAGE_LABEL[s.stage] || s.stage), chip("startups", s.industry), chip("pin", s.location), chip("calendar", s.founded ? `Since ${s.founded}` : ""), chip("users", `${s.team_size} ${s.team_size === 1 ? "person" : "people"}`)),
+          s.website || s.links.length ? h("div", { class: "sc-dash-links" },
+            s.website ? ext(s.website, `Visit ${hostOf(s.website)}`, "sc-btn primary") : null,
+            s.links.map((l) => ext(l.value, l.label || hostOf(l.value), "sc-dash-link"))) : null),
+        h("div", { class: "sc-dash-rank" },
+          h("span", { class: "sc-muted small" }, "Leaderboard"),
+          h("b", {}, s.rank <= 3 && s.boosts > 0 ? rankBadge(s.rank) : `#${s.rank}`),
+          h("span", { class: "sc-muted small" }, `of ${s.total} by boosts`),
+          boostBtn(s, () => route(), true))),
+      h("div", { class: "sc-kpis" },
+        kpi("Boosts", String(s.boosts)),
+        s.raising ? kpi("Raising", s.raising) : null,
+        s.metrics.map((m) => kpi(m.label, m.value))),
+      s.mine && pct < 100 ? h("section", { class: "sc-card sc-dash-todo" },
+        h("div", { class: "sc-dash-todo-top" }, h("b", {}, `Your page is ${pct}% complete`), btn("Edit page", () => startupEditor(s), "ghost sm", "edit")),
+        h("div", { class: "sc-meter" }, h("i", { style: `width:${pct}%` })),
+        h("div", { class: "sc-chips" }, checks.filter(([, v]) => !v).map(([k]) => h("span", { class: "sc-chip" }, `Add ${k.toLowerCase()}`)))) : null,
+      story.length ? h("div", { class: "sc-dash-grid" }, story.map(([title, text, wide]) => h("section", { class: `sc-card sc-dash-sec${wide ? " wide" : ""}` }, h("h3", {}, title), rich(text))))
+        : h("section", { class: "sc-card sc-dash-sec wide" }, h("h3", {}, "About"), h("p", { class: "sc-muted" }, s.mine ? "Tell people what you build: open Edit page and add the story, the problem and your traction." : "The founder has not written about the startup yet.")),
+      h("div", { class: "sc-dash-grid" },
+        s.looking ? h("section", { class: "sc-card sc-dash-sec" }, h("h3", {}, "Looking for"), h("div", { class: "sc-chips" }, s.looking.split(",").map((x) => h("span", { class: "sc-chip hiring" }, x.trim()))),
+          !s.mine && S.me.role !== "investor" ? btn("Ask to join", () => askToJoin(s), "ghost sm", "users") : null) : null,
+        h("section", { class: "sc-card sc-dash-sec" }, h("h3", {}, "Founder"),
+          h("a", { class: "sc-founder", href: `#/people/${s.handle}` }, av(s, 40), h("div", {}, h("b", {}, s.founder), h("span", { class: "sc-muted" }, `@${s.handle}`))))),
       h("h3", { class: "sc-sub" }, "Updates"),
       h("div", { class: "sc-posts" }, s.posts.length ? s.posts.map(postCard) : h("p", { class: "sc-muted" }, s.mine ? "Share your first update: a launch, a metric, a hire." : "No updates yet."))));
   }
@@ -1247,7 +1403,7 @@
     }
     const me = u.handle === S.me.handle;
     head(u.name, `@${u.handle}`,
-      me ? btn("Edit profile", () => leave("/lite#profile"), "ghost", "edit") : null,
+      me ? btn("Edit profile", () => editProfile(), "ghost", "edit") : null,
       !me ? btn("Message", () => (location.hash = `#/dm/${u.handle}`), "ghost", "dm") : null,
       !me ? personRow(u).lastChild : null);
     body(h("div", { class: "sc-pane" },
@@ -1409,13 +1565,13 @@
       h("h1", {}, "Reins Socials"),
       h("p", { class: "sc-muted" }, "Show your startup, find your team, talk, plan meetings, review code together in closed rooms, and share pitch decks with investors."),
       h("div", { class: "sc-join-me" }, av({ ...p, has_avatar: false }, 44), h("div", {}, h("b", {}, p.name || "No profile yet"), h("span", { class: "sc-muted" }, p.handle ? `@${p.handle} · ${roleText({ ...p, dev_type: p.devType })}` : "Add your name, handle and role first")),
-        h("a", { class: "sc-btn ghost sm", href: ready ? "/lite#profile" : "/welcome.html" }, ready ? "Edit" : "Set up")),
+        ready ? btn("Edit", () => editProfile(), "ghost sm") : h("a", { class: "sc-btn ghost sm", href: "/welcome.html" }, "Set up")),
       h("div", { class: "sc-opts" },
         opt("local", "home", "On this computer", "Start now. Later, run reins hub to let your team join the same space."),
         opt("team", "users", "Join a team hub", "Your team runs reins hub. Paste its address and join code.")),
       teamFields, err, go,
       h("p", { class: "sc-muted small" }, "Your profile is shared with the hub you join. The key that signs you in stays in Reins, never in the browser."),
-      h("a", { class: "sc-back", href: "/lite" }, icon("left", 14), "Back to Reins Studio")));
+      h("a", { class: "sc-back", href: "/studio" }, icon("left", 14), "Back to Reins Studio")));
   }
 
   // ---------------------------------------------------------------- router
